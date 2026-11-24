@@ -13,13 +13,14 @@ import { DEMO, demoSession } from './lib/demo'
 import WorkoutTab from './WorkoutTab'
 import LogNumberInput from './LogNumberInput'
 import CutIQTab from './CutIQTab'
+import TargetDetails from './TargetDetails'
 import ConsistencyHeatmap from './ConsistencyHeatmap'
 import { normalizeStepTarget, ENGINE_CONST } from './lib/cutEngine'
 import { FOOD_DB, FOOD_CATS, computeFoodMacros, mealFromFood, mealFromRecipe } from './lib/foodDB'
 import { getDayMicronutrients, getNutritionCoach } from './lib/nutrientCoach'
 import { addMicros, NUTRIENTS } from './lib/nutrientEngine'
 import { estimateRFM, BODY_MEASUREMENTS, normalizeMeasurements } from './lib/bodyFat'
-import { getPlanForDate, createPlanSnapshot, createTargetResolver, MODEL_VERSION, STEP_KCAL_PER_1000, completeFood, hasSteps } from './lib/planEngine'
+import { getPlanForDate, createPlanSnapshot, createTargetResolver, MODEL_VERSION, completeFood, hasSteps } from './lib/planEngine'
 
 /* ═══════════════════════════════════════════════════════════════
    UTILITIES
@@ -67,8 +68,6 @@ function getCoachInsights(setup, todayLog, tdeeData, macros, stepData, isToday =
   const insights     = []
   if (tdeeData.phase === 'maintenance') {
     insights.push({ color: C.good, msg: `Goal confirmed — maintenance mode. Your allowance now matches estimated maintenance (${tdeeData.base} kcal at baseline activity), plus completed extra movement. Today: ${macros.calTarget} kcal.` })
-  } else {
-    insights.push({color:C.accent,msg:`Today's target: ${macros.calTarget} kcal and ${macros.proteinG}g protein. Extra steps adjust food and expenditure equally.`})
   }
   // streak recognition
   if (streaks && streaks.logging >= 3) {
@@ -84,7 +83,6 @@ function getCoachInsights(setup, todayLog, tdeeData, macros, stepData, isToday =
       insights.push({ color: C.gold, msg: `No meals logged today. Log them now while you still remember.` })
     }
   }
-  if (tdeeData.stepCredit > 0) insights.push({ color:C.teal, msg:`Extra steps add ${tdeeData.stepCredit} kcal to estimated expenditure at ${STEP_KCAL_PER_1000} kcal per 1,000 above baseline. Your food allowance increases by the same amount, subject to its minimum.` })
   if (macros.calTarget > 0 && todayCals > macros.calTarget * 0.4) {
     const short = Math.round((macros.proteinG - todayProtein) * 10) / 10
     if (short > 20) insights.push({ color: C.bad, msg: `Protein is ${short}g short of today's ${macros.proteinG}g target. Add a protein source to your next meal.` })
@@ -108,45 +106,6 @@ function getCoachInsights(setup, todayLog, tdeeData, macros, stepData, isToday =
   }
   if(tdeeData.review && tdeeData.phase==='cut')insights.push({color:tdeeData.review.status==='on_track'?C.teal:C.textSub,msg:tdeeData.review.headline})
   return insights.slice(0, 6)
-}
-
-// Original hard-hitting quotes for the Coach panel. Selection is deterministic
-// by date so the message changes without flickering during a session.
-function getCoachCompanion(date = todayStr()) {
-  const set = [
-    'Nobody is coming to do the work for you. Start.',
-    'You do not need more motivation. You need one more kept promise.',
-    'The version of you that you want is built by what you repeat when nobody is watching.',
-    'Comfort is expensive when you keep paying for it with your goals.',
-    'Your excuses are asking for today. Your goals are asking for your life.',
-    'A bad meal is data. A bad day is a choice you can stop making right now.',
-    'The hardest part is not the workout. It is becoming the person who does not negotiate with it.',
-    'You cannot think your way into a changed body. You have to act your way there.',
-    'Every skipped promise teaches you something. Every kept promise changes you.',
-    'You are not stuck. You are repeating a pattern. Break it once today.',
-    'The scale reports a moment. Your habits write the outcome.',
-    'You do not rise to your goals. You fall to the standards you practice.',
-    'Stop waiting to feel ready. Readiness is usually what action creates.',
-    'The gap between wanting it and having it is filled with ordinary days done well.',
-    'You can have results or the reasons you keep protecting. Not both.',
-    'Your future body is being negotiated by your next decision.',
-    'Discipline is choosing what you want most over what you want now.',
-    'You are allowed to go slowly. You are not allowed to keep pretending you are moving.',
-    'The plan works when you work the plan, especially when the mood disappears.',
-    'One honest log is worth more than a perfect story.',
-    'You cannot punish yourself into consistency. You can train yourself into it.',
-    'The day is not lost because one choice was. Win the next choice.',
-    'Results do not care how convincing your intentions sounded this morning.',
-    'Make today so clear that your weaker habits have nowhere to hide.',
-    'You are building evidence, not chasing a miracle.',
-    'The body changes after the decision changes. Make the decision again.',
-    'Your standard is revealed by what you do on the days you feel ordinary.',
-    'Do the boring thing long enough for it to become your advantage.',
-    'You do not need permission to become harder to stop.',
-    'The next seven days will pass anyway. Give them something to show for it.',
-  ]
-  const index = Math.abs([...date].reduce((sum, char) => sum + char.charCodeAt(0), 0)) % set.length
-  return { quote:set[index] }
 }
 
 /* ═══════════════════════════════════════════════════════════════
@@ -987,7 +946,7 @@ function RecipeBuilder({ recipe, customFoods = [], onSave, onClose }) {
   )
 }
 
-function TodayTab({ log, dayPlan, adaptiveTDEE, onSave, setup, allLogs, targetForLog, mealHistory = [], onSaveMealHistory, cardioPlan, viewDate, onChangeDate, customFoods = [], onSaveCustomFood, recipes = [], streaks }) {
+function TodayTab({ log, dayPlan, adaptiveTDEE, onUseAutomatic, onSave, setup, allLogs, targetForLog, mealHistory = [], onSaveMealHistory, cardioPlan, viewDate, onChangeDate, customFoods = [], onSaveCustomFood, recipes = [], streaks }) {
   const [local,        setLocal]        = useState(log)
   const [addOpen,      setAddOpen]      = useState(false)
   const [copyDayOpen,  setCopyDayOpen]  = useState(false)
@@ -1044,7 +1003,6 @@ function TodayTab({ log, dayPlan, adaptiveTDEE, onSave, setup, allLogs, targetFo
 
   const insights = useMemo(() => getCoachInsights(setup, local, adaptiveTDEE, effectiveMacros, stepData, viewDate === todayStr(), streaks),
     [setup, local, adaptiveTDEE, effectiveMacros, stepData, viewDate, streaks])
-  const coachCompanion = useMemo(() => getCoachCompanion(viewDate), [viewDate])
 
   const r1 = n => Math.round(n * 10) / 10
   const totalCals    = Math.round(local.meals.reduce((s, m) => s + (+m.cals || 0), 0))
@@ -1213,6 +1171,7 @@ function TodayTab({ log, dayPlan, adaptiveTDEE, onSave, setup, allLogs, targetFo
               ))}
             </div>
           </div>
+          <TargetDetails key={viewDate} plan={dayPlan} energy={adaptiveTDEE} onUseAutomatic={viewDate===todayStr()?onUseAutomatic:null} />
       </div>
 
       {/* Coach Panel — pairs beside Vitals on desktop (full-width on mobile) */}
@@ -1221,12 +1180,6 @@ function TodayTab({ log, dayPlan, adaptiveTDEE, onSave, setup, allLogs, targetFo
           <Icon name="sparkle" size={17} color={C.accent} />
           <div style={{ fontFamily: F.head, fontWeight: 700, fontSize: 15 }}>Coach</div>
           <div style={{ flex: 1 }} />
-        </div>
-        <div style={{ display:'flex', gap:10, flexWrap:'wrap', marginTop:-8, marginBottom:12, fontSize:9.5, color:C.textFaint, fontFamily:F.mono }}>
-          <span><i style={{display:'inline-block',width:6,height:6,borderRadius:'50%',background:C.good,marginRight:4}} />on track</span>
-          <span><i style={{display:'inline-block',width:6,height:6,borderRadius:'50%',background:C.info,marginRight:4}} />info</span>
-          <span><i style={{display:'inline-block',width:6,height:6,borderRadius:'50%',background:C.orange,marginRight:4}} />nudge</span>
-          <span><i style={{display:'inline-block',width:6,height:6,borderRadius:'50%',background:C.bad,marginRight:4}} />needs action</span>
         </div>
         <div style={{ display: 'grid', gap: 9 }}>
           {(coachOpen ? insights : insights.slice(0, 2)).map((ins, i) => (
@@ -1241,10 +1194,6 @@ function TodayTab({ log, dayPlan, adaptiveTDEE, onSave, setup, allLogs, targetFo
               <Icon name={coachOpen ? 'chevronLeft' : 'chevronRight'} size={13} />
             </button>
           )}
-          <div style={{ marginTop:5, padding:'13px 14px', borderRadius:12, background:'linear-gradient(135deg, rgba(167,139,250,0.10), rgba(95,184,154,0.08))', border:`1px solid ${C.accent}33` }}>
-            <div style={{ fontSize:10, color:C.accent, fontWeight:700, letterSpacing:'0.1em', textTransform:'uppercase', marginBottom:7 }}>Daily anchor</div>
-            <div style={{ fontFamily:F.head, fontSize:14, fontWeight:700, color:C.text, lineHeight:1.4 }}>“{coachCompanion.quote}”</div>
-          </div>
         </div>
       </div>
 
@@ -1264,7 +1213,6 @@ function TodayTab({ log, dayPlan, adaptiveTDEE, onSave, setup, allLogs, targetFo
 
         {/* Step goal */}
         <div style={{ marginTop:14, paddingTop:14, borderTop:`1px solid ${C.border}` }}>
-          <div style={{fontSize:11,color:C.textFaint,marginBottom:10}}>Saved values count automatically. Update them whenever needed.</div>
           <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:6 }}>
             <span style={{fontSize:12,color:C.textSub}}>Step goal today</span>
             <span style={{fontFamily:F.mono,fontSize:14,color:stepData.extra>0?C.orange:C.accent}}>{stepData.goal.toLocaleString()} steps</span>
@@ -1489,16 +1437,7 @@ function TodayTab({ log, dayPlan, adaptiveTDEE, onSave, setup, allLogs, targetFo
             </div>
           ))}
           </>}
-          {(
-            <div style={{marginTop:14,paddingTop:14,borderTop:`1px solid ${C.border}`,display:'grid',gridTemplateColumns:mobile?'repeat(2,1fr)':'repeat(4,1fr)',gap:10}}>
-              {[{label:'Protein',eaten:totalProtein,target:effectiveMacros.proteinG,color:C.protein},{label:'Carbs',eaten:totalCarbs,target:effectiveMacros.carbG,color:C.carbs},{label:'Fat',eaten:totalFat,target:effectiveMacros.fatG,color:C.fat},{label:'Fibre',eaten:totalFiber,target:effectiveMacros.fiberG||30,color:C.fiber}].map(({label,eaten,target,color}) => (
-                <div key={label}>
-                  <div style={{display:'flex',justifyContent:'space-between',fontSize:12,marginBottom:5}}><span style={{color:C.textSub}}>{label}</span><span style={{fontFamily:F.mono,color}}>{eaten}<span style={{color:C.textSub}}>/{target}g</span></span></div>
-                  <div style={{height:4,background:C.border,borderRadius:2}}><div style={{height:'100%',width:`${Math.min((eaten/target)*100,100)}%`,background:color,borderRadius:2}} /></div>
-                </div>
-              ))}
-            </div>
-          )}
+          <div style={{fontSize:12,color:C.textSub,marginTop:12,textAlign:'right'}}>Fibre <span style={{fontFamily:F.mono,color:C.fiber}}>{totalFiber}/{effectiveMacros.fiberG||30}g</span></div>
         </>)}
       </div>
 
@@ -1565,7 +1504,7 @@ function NutritionTab({ log, dayPlan, allLogs, setup, targetForLog, recipes = []
   })()
   return (
     <div style={{padding:mobile?12:20,maxWidth:980,margin:'0 auto',display:'grid',gap:mobile?10:16}}>
-      <div style={{display:'grid',gridTemplateColumns:'repeat(2,1fr)',gap:12}}>
+      <div style={{display:'grid',gridTemplateColumns:mobile?'repeat(2,1fr)':'repeat(4,1fr)',gap:12}}>
         {[{label:'Today · kcal',val:todayCals,unit:'',color:C.accent},{label:'Target · kcal',val:macros.calTarget,unit:'',color:C.text},{label:'7-day avg · kcal',val:r7.length?avgCals:'—',unit:'',color:C.blue},{label:'7-day protein',val:r7.length?avgProt:'—',unit:'g',color:C.protein}].map(({label,val,unit,color})=>(
           <div key={label} style={card({textAlign:'center'})}><div style={{fontFamily:F.mono,fontSize:26,fontWeight:700,color,lineHeight:1}}>{val}<span style={{fontSize:13}}>{unit}</span></div><div style={{fontSize:11,color:C.textSub,marginTop:7,textTransform:'uppercase',letterSpacing:'0.07em'}}>{label}</div></div>
         ))}
@@ -1580,9 +1519,11 @@ function NutritionTab({ log, dayPlan, allLogs, setup, targetForLog, recipes = []
           <div style={{fontSize:12,color:C.textSub,marginTop:9,lineHeight:1.4}}>{adherence.hit} of {adherence.total} logged days within the target range.{adherence.pct>=80?' Strong consistency.':''}</div>
         </div>
       )})()}
-      <div style={card({border:`1px solid ${C.teal}33`})}>
+      <details style={card()}>
+        <summary style={{fontFamily:F.head,fontWeight:700,fontSize:15,cursor:'pointer'}}>Micronutrients</summary>
+        <div style={{marginTop:14}}>
         <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:5}}>
-          <div style={{fontFamily:F.head,fontWeight:700,fontSize:15}}>Micronutrients</div>
+          <span style={{fontSize:13,color:C.textSub}}>Food-log coverage</span>
           <span style={{fontFamily:F.mono,fontSize:11,color:C.textSub}}>{dayNutrition.mealsWithData}/{dayNutrition.totalMeals} meals mapped</span>
         </div>
         <div style={{fontSize:12,color:C.textSub,lineHeight:1.45,marginBottom:14}}>Logged-food coverage only. This is an intake estimate, not a deficiency diagnosis.</div>
@@ -1597,7 +1538,7 @@ function NutritionTab({ log, dayPlan, allLogs, setup, targetForLog, recipes = []
         </div>
         {!dayNutrition.comparison.some(n=>n.status!=='unknown') && <div style={{fontSize:12,color:C.textSub}}>All nutrient values are currently unknown. Add a mapped food profile to start tracking them.</div>}
       </div>
-      {nutrientCoach.length>0 && <div style={card({border:`1px solid ${C.orange}44`})}>
+      {nutrientCoach.length>0 && <div style={{borderTop:`1px solid ${C.borderSoft}`,marginTop:16,paddingTop:16}}>
         <div style={{fontFamily:F.head,fontWeight:700,fontSize:15,marginBottom:5}}>Improve today</div>
         <div style={{fontSize:12,color:C.textSub,lineHeight:1.45,marginBottom:12}}>These are food-log gaps. Choose an option that fits your remaining calories and macros.</div>
         <div style={{display:'grid',gap:8}}>{nutrientCoach.map(g=><details key={g.id} style={{background:'rgba(255,255,255,0.02)',borderRadius:11,overflow:'hidden'}}>
@@ -1605,7 +1546,7 @@ function NutritionTab({ log, dayPlan, allLogs, setup, targetForLog, recipes = []
           <div style={{display:'flex',gap:7,flexWrap:'wrap'}}>{g.suggestions.slice(0,3).map(s=><span key={s.food.id} style={{fontSize:11,color:C.textSub,border:`1px solid ${C.borderSoft}`,borderRadius:8,padding:'5px 8px'}}>{s.food.name} · {s.serving}{s.food.unit} / +{s.nutrition.micros[g.id].toFixed(1)} {g.unit}</span>)}</div>
         </details>)}</div>
       </div>}
-      <div style={card()}>
+      <div style={{borderTop:`1px solid ${C.borderSoft}`,marginTop:16,paddingTop:16}}>
         <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:5}}>
           <div style={{fontFamily:F.head,fontWeight:700,fontSize:15}}>Food micronutrient profiles</div>
           <span style={{fontFamily:F.mono,fontSize:11,color:C.textSub}}>{dayNutrition.mealsWithData} mapped</span>
@@ -1624,6 +1565,7 @@ function NutritionTab({ log, dayPlan, allLogs, setup, targetForLog, recipes = []
           </div>
         })}</div> : <div style={{fontSize:12,color:C.textSub}}>No foods tracked today.</div>}
       </div>
+      </details>
       <div style={{display:'grid',gridTemplateColumns:mobile?'1fr':'1fr 2fr',gap:16}}>
         <div style={card()}>
           <div style={{fontFamily:F.head,fontWeight:700,fontSize:15,marginBottom:18}}>Today's Macros</div>
@@ -2283,11 +2225,11 @@ function AccountWorkspace({session}) {
         {inputIssues.length>0 && <div role="alert" style={{...card(),color:C.orange}}>{inputIssues.join(' ')} Stored records are preserved; correct these entries in Today.</div>}
         {adaptiveTDEE.excludedWeights.length>0 && <div role="status" style={{...card(),color:C.textSub,fontSize:12}}>Unusual weigh-ins on {adaptiveTDEE.excludedWeights.join(', ')} are kept in your logs and excluded from estimates. Check those entries in Today.</div>}
         {saveError && <div role="alert" style={{...card(),color:C.red}}>{saveError}<button style={btn()} onClick={()=>Object.entries(latestLogs.current).forEach(([date,log])=>persistLog(date,log))}>Retry saves</button></div>}
-        {tab==='today'     && <TodayTab targetForLog={targetForLog} log={editorLog} dayPlan={dayPlan} adaptiveTDEE={dayTDEE} onSave={saveTodayLog} setup={displaySetup} allLogs={viewedLogs} mealHistory={mealHistory} onSaveMealHistory={saveMealToHistory} cardioPlan={cutIntel?.cardioPlan} viewDate={viewDate} onChangeDate={changeViewDate} customFoods={customFoods} onSaveCustomFood={saveCustomFood} recipes={recipes} streaks={streaks}/>}
+        {tab==='today'     && <TodayTab targetForLog={targetForLog} log={editorLog} dayPlan={dayPlan} adaptiveTDEE={dayTDEE} onUseAutomatic={()=>saveSetup({...setup,manualCalTarget:''})} onSave={saveTodayLog} setup={displaySetup} allLogs={viewedLogs} mealHistory={mealHistory} onSaveMealHistory={saveMealToHistory} cardioPlan={cutIntel?.cardioPlan} viewDate={viewDate} onChangeDate={changeViewDate} customFoods={customFoods} onSaveCustomFood={saveCustomFood} recipes={recipes} streaks={streaks}/>}
         {tab==='nutrition' && <NutritionTab targetForLog={targetForLog} log={dayTDEE.records.find(log=>log.date===viewDate)||emptyLog(viewDate)} dayPlan={dayPlan} adaptiveTDEE={dayTDEE} allLogs={dayTDEE.records} setup={displaySetup} recipes={recipes} onSaveRecipes={saveRecipes} customFoods={customFoods}/>}
         {tab==='progress'  && <ProgressTab resolveTargets={targetForLog} logs={scopedLogs} rawLogs={allLogs} setup={displaySetup} currentBF={currentBF} goalWeight={goalWeight} currentPlan={currentPlan} cutIntel={cutIntel} workoutHistory={workoutHistory} asOfDate={liveDate} onSaveLog={saveTodayLog} onOpenDate={date=>{changeViewDate(date);setTab('today')}}/>}
         {tab==='workout'   && <WorkoutTab onHistoryChange={setWorkoutHistory} />}
-        {tab==='cutiq'     && <CutIQTab dayPlan={currentPlan} onUseAutomatic={()=>saveSetup({...setup,manualCalTarget:''})} setup={displaySetup} allLogs={scopedLogs} adaptiveTDEE={adaptiveTDEE} cutData={cutIntel} workoutHistory={workoutHistory} onSaveCutData={saveCutIntel} todayLog={scopedLogs.find(l=>l.date===liveDate)||emptyLog(liveDate)} recipes={recipes} customFoods={customFoods}/>}
+        {tab==='cutiq'     && <CutIQTab setup={displaySetup} allLogs={scopedLogs} adaptiveTDEE={adaptiveTDEE} cutData={cutIntel} onSaveCutData={saveCutIntel}/>}
       </div>
     </div>
   )

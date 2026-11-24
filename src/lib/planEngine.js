@@ -209,6 +209,8 @@ function calibrate(setup, records, evidence, asOfDate, maintenanceSince, formula
     weighIns: logged.filter(l => l.weight != null).length,
     lastAcceptedReview: lastReview,
     nextReviewDate,
+    nextPlanReviewDate: shiftDay(weekStart(start, asOfDate < start ? start : asOfDate), 7),
+    firstEligibleReviewDate: firstReviewDue || (status === "learning" ? nextReviewDate : null),
     missingFoodDates: input?.missingFoodDates ?? [],
     missingStepsDates: input?.missingStepsDates ?? [],
   };
@@ -426,7 +428,7 @@ function reviewFor(energy, logs, asOfDate) {
     status = "calorie_hold";
     headline = "This allowance has no planned deficit";
     actions = [
-      "Review the fixed calorie override or profile in Calorie Strategy.",
+      "Review the fixed calorie override or profile in Today's Target details.",
     ];
   } else if (loss < -0.1) {
     status = "gaining";
@@ -447,7 +449,7 @@ function reviewFor(energy, logs, asOfDate) {
     headline = "Recent weight trend is flat";
     actions = [
       "Keep logging food, steps and morning weights so maintenance can be reviewed.",
-      "Use the current Calorie Strategy allowance; extra steps with their full food credit preserve the same planned deficit.",
+      "Use Today's calorie target; extra steps with their full food credit preserve the same planned deficit.",
     ];
   } else if (loss < plannedRate * .75) {
     status = "too_slow";
@@ -495,8 +497,12 @@ function reviewFor(energy, logs, asOfDate) {
     const decision = energy.foodReview;
     actions = [decision.reason, `Next food review on ${shiftDay(energy.reviewDate, 7)}.`];
   }
+  const deadlineStatus = energy.phase !== "cut" ? null
+    : !daysLeft ? "passed"
+    : !canMeasure ? "learning"
+    : loss >= (gap * 7) / daysLeft ? "on_pace" : "behind";
   return {
-    review: { ...stats, status, headline, actions, learning: !canMeasure },
+    review: { ...stats, status, headline, actions, deadlineStatus, learning: !canMeasure },
     projection,
     observedWeeklyLoss: loss,
   };
@@ -639,6 +645,10 @@ export function getAdaptiveTDEE(
     goalDate,
     goalWeight,
     requestedDeficit: Math.round(requested),
+    maxDeficit: Math.round(capacity),
+    deficitLimit: capacity === Math.max(0, base - floor) ? "food_floor"
+      : capacity === base * .25 ? "maintenance_fraction" : "weight_rate",
+    atDeficitLimit: phase === "cut" && !isManual && Math.abs(base - target - capacity) <= 1,
     goalTooAggressive:
       phase === "cut" && (deadlineMissed || requested > capacity + 1),
     deadlineMissed,

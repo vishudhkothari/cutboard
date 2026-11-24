@@ -166,17 +166,34 @@ try {
     "PASS 40 kcal credit, food entry without completion switches and reload persistence",
   );
   await nav("Cut IQ");
-  await page.getByText("Calorie Strategy", { exact: true }).waitFor();
-  await page.getByText("2200 kcal", { exact: true }).waitFor();
-  await page.getByText("+200 kcal", { exact: true }).waitFor();
+  await page.getByText("Cut Intelligence", { exact: true }).waitFor();
+  assert.equal(await page.getByText("Calorie Strategy", { exact: true }).count(),0);
+  assert.equal(await page.getByText("Nutrition sufficiency", { exact: true }).count(),0);
+  assert.equal(await page.getByText("Learned TDEE Estimate", { exact: true }).count(),0);
+  assert.equal(await page.getByRole('button', {name:'Re-anchor',exact:true}).isVisible(),false);
+  await page.getByText('Body Composition',{exact:true}).click();
+  await page.getByRole('button', {name:'Re-anchor',exact:true}).waitFor();
+  await page.getByText('Body Composition',{exact:true}).click();
   assert.doesNotMatch(
     await page.locator("body").innerText(),
     /Active Cut|Fasting|Zigzag|Diet Regime/,
   );
+  await nav('Today');
+  const targetDetails = page.locator('details').filter({has:page.getByText('Target details',{exact:true})});
+  assert.equal(await targetDetails.getAttribute('open'),null);
+  await targetDetails.locator('summary').click();
+  await page.getByText('Baseline food target',{exact:true}).locator('..').getByText('2000 kcal',{exact:true}).waitFor();
+  await page.getByText('+200 kcal',{exact:true}).waitFor();
+  const formatted = value => new Date(`${value}T12:00:00`).toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'});
+  await page.getByText('Next plan review',{exact:true}).locator('..').getByText(formatted(shiftDay(setup.startDate,21)),{exact:true}).waitFor();
+  await page.getByText('Next calorie calibration review',{exact:true}).locator('..').getByText('Rechecks with new logs',{exact:true}).waitFor();
+  await page.getByText('Maximum automatic deficit',{exact:true}).waitFor();
+  assert.equal(await page.getByText('Last adjustment:',{exact:false}).count(),0);
   await page
     .getByRole("button", { name: "Use adaptive target", exact: true })
     .click();
-  await page.getByText("FORMULA ESTIMATE", { exact: true }).waitFor();
+  await page.getByText('Using the formula estimate for now.', { exact: false }).waitFor();
+  assert.equal(await page.getByText('Fixed target',{exact:true}).count(),0);
   assert.equal((await stored("setup")).manualCalTarget, null);
   await page.waitForFunction(({ key, date }) => {
     const snapshot = new Map(JSON.parse(localStorage.getItem(key))).get(`log:${date}`).planSnapshot;
@@ -184,10 +201,14 @@ try {
   }, { key, date });
   assert.equal((await stored(`log:${date}`)).steps, 15000);
   console.log(
-    "PASS Schedule removed, live strategy moved to Cut IQ, fixed/manual override can return to adaptive",
+    "PASS Cut IQ cards removed, optional target details, separate review dates and fixed-to-adaptive control",
   );
 
   await nav("Nutrition");
+  assert.equal(await page.getByText('Food micronutrient profiles',{exact:true}).isVisible(),false);
+  await page.getByText('Micronutrients',{exact:true}).click();
+  await page.getByText('Food micronutrient profiles',{exact:true}).waitFor();
+  await page.getByText('Micronutrients',{exact:true}).click();
   await page
     .getByRole("button", { name: "+ Build a Meal", exact: true })
     .click();
@@ -389,11 +410,16 @@ try {
   }, { key, seed:learningSeed });
   await learningPage.clock.setFixedTime(new Date('2026-11-20T06:30:00Z'));
   await learningPage.goto(process.env.TEST_URL || 'http://127.0.0.1:5173');
-  const openLearning = () => learningPage.getByRole('button', { name:'Cut IQ', exact:true }).first().click();
+  const openLearning = async () => {
+    await learningPage.getByRole('button', {name:'Today',exact:true}).first().click();
+    await learningPage.getByText('Target details',{exact:true}).click();
+  };
   await openLearning();
   await learningPage.getByText('Logged this cut: 10 days · Food: 10 · Steps: 10 · Weigh-ins: 9', { exact:true }).waitFor();
-  await learningPage.getByText(/Learning progress: 10 of 14 logged days.*24 Nov/).waitFor();
-  assert.doesNotMatch(await learningPage.locator('body').innerText(), /not enough recent weigh-ins|four weeks|25 Nov/i);
+  await learningPage.getByText('Learning progress: 10 of 14 logged days.',{exact:true}).waitFor();
+  await learningPage.getByText('First calorie review if logging daily',{exact:true}).locator('..').getByText(formatted('2026-11-24'),{exact:true}).waitFor();
+  await learningPage.getByText('Next plan review',{exact:true}).locator('..').getByText(formatted('2026-11-25'),{exact:true}).waitFor();
+  assert.doesNotMatch(await learningPage.locator('body').innerText(), /not enough recent weigh-ins|four weeks/i);
   await learningPage.evaluate(({ key, extra }) => {
     const rows = new Map(JSON.parse(localStorage.getItem(key)));
     for (const [k, value] of extra) rows.set(k, value);
@@ -403,8 +429,9 @@ try {
   await learningPage.reload();
   await openLearning();
   await learningPage.getByText('Logged this cut: 14 days · Food: 14 · Steps: 14 · Weigh-ins: 13', { exact:true }).waitFor();
-  await learningPage.getByText(/First review: 24 Nov\. Last accepted estimate: 24 Nov/).waitFor();
-  await learningPage.getByText('Observed estimate', { exact:true }).waitFor();
+  await learningPage.getByText('First calorie review due',{exact:true}).locator('..').getByText(formatted('2026-11-24'),{exact:true}).waitFor();
+  await learningPage.getByText('Last accepted calibration review',{exact:true}).locator('..').getByText(formatted('2026-11-24'),{exact:true}).waitFor();
+  await learningPage.getByText('Last accepted observation:',{exact:false}).waitFor();
   await learningContext.close();
   console.log('PASS ten saved dates count under a manual target and the first maintenance estimate appears on day fourteen');
 
@@ -433,12 +460,16 @@ try {
   await learnedPage.getByText('of 2597 kcal', { exact: true }).waitFor();
   await learnedNav('Nutrition');
   await learnedPage.getByText('Target · kcal', { exact: true }).locator('..').getByText('2597', { exact: true }).waitFor();
-  await learnedNav('Cut IQ');
-  await learnedPage.getByText('CALIBRATED ESTIMATE', { exact: true }).waitFor();
-  await learnedPage.getByText('2597 kcal', { exact: true }).waitFor();
-  await learnedPage.getByText('Observed estimate', { exact: true }).locator('..').getByText('1900', { exact: true }).waitFor();
+  await learnedNav('Today');
+  await learnedPage.getByText('Target details',{exact:true}).click();
+  await learnedPage.getByText('Calibrated estimate', { exact: true }).waitFor();
+  await learnedPage.getByText('Last accepted observation: 1900 kcal', { exact: false }).waitFor();
+  await learnedPage.getByText('Last accepted calibration review',{exact:true}).waitFor();
   assert.ok(await learnedPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await learnedPage.screenshot({ path: 'artifacts/adaptive-390.png', fullPage: true });
+  await learnedNav('Cut IQ');
+  await learnedPage.getByText('Cut Intelligence',{exact:true}).waitFor();
+  assert.equal(await learnedPage.getByText('Calorie Strategy',{exact:true}).count(),0);
 
   const missingDate = shiftDay(date, -5);
   await learnedPage.evaluate(({ key, missingDate }) => {
@@ -447,10 +478,11 @@ try {
     localStorage.setItem(key, JSON.stringify([...records]));
   }, { key, missingDate });
   await learnedPage.reload();
-  await learnedNav('Cut IQ');
+  await learnedNav('Today');
+  await learnedPage.getByText('Target details',{exact:true}).click();
   await learnedPage.getByText(`Missing food on ${missingDate}.`, { exact: false }).waitFor();
-  await learnedPage.getByText('CALIBRATED ESTIMATE', { exact: true }).waitFor();
-  await learnedPage.getByText('2597 kcal', { exact: true }).waitFor();
+  await learnedPage.getByText('Calibrated estimate', { exact: true }).waitFor();
+  await learnedPage.getByText('of 2597 kcal', { exact: true }).waitFor();
   await learnedContext.close();
   console.log('PASS plateau calibration, baseline hold, step credit, cross-tab agreement, reload and an isolated missing day');
   assert.deepEqual(errors, []);

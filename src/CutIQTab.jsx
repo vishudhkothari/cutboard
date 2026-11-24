@@ -8,9 +8,6 @@ import {
   proteinTargetForWeight, normalizeStepTarget,
 } from './lib/cutEngine'
 import { hasSteps } from './lib/planEngine'
-import { FOOD_DB } from './lib/foodDB'
-import { getDayMicronutrients, getNutritionCoach } from './lib/nutrientCoach'
-import CalorieStrategy from './CalorieStrategy'
 
 // date-only strings parse as UTC midnight in new Date() — pin to local noon
 const fmtD = d => d ? new Date(typeof d === 'string' ? d + 'T12:00:00' : d).toLocaleDateString('en-IN',{day:'2-digit',month:'short'}) : '—'
@@ -32,7 +29,7 @@ const STRENGTH_OPTS = [
   { id:'down',        label:'Down',          desc:'Clearly weaker' },
 ]
 
-export default function CutIQTab({ setup, allLogs, adaptiveTDEE, dayPlan, onUseAutomatic, cutData, onSaveCutData, todayLog, recipes = [], customFoods = [] }) {
+export default function CutIQTab({ setup, allLogs, adaptiveTDEE, cutData, onSaveCutData }) {
   // cutData = { anchor, strengthSignal, strengthWeek, cardioMin } — owned by
   // App (single source of truth: the anchor also drives Header/Progress)
   const mobile = useIsMobile()
@@ -44,7 +41,6 @@ export default function CutIQTab({ setup, allLogs, adaptiveTDEE, dayPlan, onUseA
   // ── derived model outputs ──────────────────────────────────
   const trend=useMemo(()=>trendWeight(allLogs),[allLogs])
   const weeksIntoCut=setup?.startDate?daysBetween(setup.startDate)/7:0
-  const tdeeEst=adaptiveTDEE.estimate
   const bodyComp=adaptiveTDEE.bodyComp
   const currentBF=adaptiveTDEE.currentBF
   const curWeight=adaptiveTDEE.currentWeight
@@ -73,13 +69,6 @@ export default function CutIQTab({ setup, allLogs, adaptiveTDEE, dayPlan, onUseA
   // weekly strength check-in due?
   const thisWeek = Math.max(0,Math.floor(weeksIntoCut))
   const checkInDue = !adaptiveTDEE.strengthSignal
-  const nutritionFoods = useMemo(() => {
-    const map = Object.fromEntries(FOOD_DB.map(f => [f.id, f]))
-    customFoods.forEach(f => { map[f.id] = f })
-    return Object.values(map)
-  }, [customFoods])
-  const dayNutrition = useMemo(() => getDayMicronutrients(todayLog, { foods:nutritionFoods, recipes, setup }), [todayLog, nutritionFoods, recipes, setup])
-  const nutritionCoach = useMemo(() => getNutritionCoach(dayNutrition, nutritionFoods), [dayNutrition, nutritionFoods])
 
   if (!setup) return <div style={{ textAlign:'center', padding:'60px 0', color:C.textSub }}>Complete setup first</div>
 
@@ -88,8 +77,6 @@ export default function CutIQTab({ setup, allLogs, adaptiveTDEE, dayPlan, onUseA
 
   return (
     <div style={{ padding:mobile?12:20, maxWidth:980, margin:'0 auto', display:'grid', gap:mobile?10:16 }}>
-      <CalorieStrategy plan={dayPlan} energy={adaptiveTDEE} onUseAutomatic={onUseAutomatic} />
-
       {/* ─── HERO: Projection ─── */}
       <div style={card({ background:`linear-gradient(165deg, #16111f 0%, #0d0b13 100%)`, border:`1px solid ${C.accent}33` })}>
         <div style={{ display:'flex', alignItems:'center', gap:9, marginBottom:16 }}>
@@ -160,23 +147,6 @@ export default function CutIQTab({ setup, allLogs, adaptiveTDEE, dayPlan, onUseA
         )}
       </div>
 
-      {/* Nutrition quality is a supporting signal for the cut, not a medical diagnosis. */}
-      <div style={card({ borderLeft:`3px solid ${nutritionCoach.length ? C.orange : C.teal}` })}>
-        <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:6 }}>
-          <div style={{ fontFamily:F.head, fontWeight:700, fontSize:15 }}>Nutrition sufficiency</div>
-          <span style={{ fontFamily:F.mono, fontSize:11, color:C.textSub }}>{dayNutrition.mealsWithData}/{dayNutrition.totalMeals} meals mapped</span>
-        </div>
-        <div style={{ fontSize:12, color:C.textSub, lineHeight:1.5, marginBottom:10 }}>
-          Cut IQ uses your logged food data to spot recurring gaps. Low intake is not the same as a clinical deficiency.
-        </div>
-        {nutritionCoach.length ? nutritionCoach.slice(0,3).map(g=>(
-          <div key={g.id} style={{ display:'flex', justifyContent:'space-between', gap:10, padding:'8px 0', borderTop:`1px solid ${C.borderSoft}`, fontSize:12 }}>
-            <span style={{ color:C.orange }}>{g.label} · {g.consumed} {g.unit} / {g.target} {g.unit} · {g.percentage}%</span>
-            <span style={{ color:C.textSub, textAlign:'right' }}>{g.suggestions[0]?.food.name || 'Add a mapped food'}</span>
-          </div>
-        )) : <div style={{ fontSize:12, color:C.teal }}>{dayNutrition.mealsWithData?'No tracked gaps in the mapped foods; unmapped meals remain unknown.':'Map food entries in Nutrition before assessing micronutrient gaps.'}</div>}
-      </div>
-
       {/* ─── COACH: maintenance mode after the cut window ─── */}
       {inMaintenance && (
         <div style={card({ borderLeft:`3px solid ${C.teal}` })}>
@@ -207,11 +177,12 @@ export default function CutIQTab({ setup, allLogs, adaptiveTDEE, dayPlan, onUseA
             <div style={{ fontFamily:F.head, fontWeight:700, fontSize:15, color:STATUS_COLOR[pace.status]||C.accent }}>{pace.headline}</div>
           </div>
 
-          {pace.goalTooAggressive && !pace.learning && !adaptiveTDEE.deadlineMissed && (
+          {adaptiveTDEE.deadlineMissed && <p style={{fontSize:14,color:C.orange,lineHeight:1.5}}>The deadline passed, but the goal is not confirmed. The cut continues within its limits; review the timeline.</p>}
+          {pace.goalTooAggressive && !adaptiveTDEE.deadlineMissed && (
             <div style={{ background:'rgba(240,86,111,0.1)', border:`1px solid ${C.red}33`, borderRadius:11, padding:'11px 14px', fontSize:12.5, color:C.text, lineHeight:1.55, margin:'10px 0' }}>
-              <strong style={{ color:C.red }}>Honest take:</strong> hitting {goalLabel} in {daysLeft} days needs {pace.requiredPct}%/wk —
-              beyond the current calorie or rate limit. The deficit stays bounded; review the timeline.
-              A projected date is an estimate from recent scale changes.
+              Hitting {goalLabel} in {daysLeft} days needs {pace.requiredPct}%/wk, beyond the automatic planning limit.
+              {adaptiveTDEE.isManual ? ' A fixed calorie target is active.' : adaptiveTDEE.atDeficitLimit ? ' The baseline plan already uses its maximum permitted deficit.' : ' Food reviews use your logged results to decide changes.'}
+              {' '}Review the timeline.
             </div>
           )}
 
@@ -257,10 +228,18 @@ export default function CutIQTab({ setup, allLogs, adaptiveTDEE, dayPlan, onUseA
 
           {/* rate readout — only once we have a real measured rate */}
           {!pace.learning && (
-            <div style={{ display:'flex', gap:14, marginTop:14, paddingTop:14, borderTop:`1px solid ${C.borderSoft}`, fontSize:11, color:C.textSub, flexWrap:'wrap' }}>
-              {pace.requiredRateKg!=null?<span>Need: <strong style={{ color:C.text, fontFamily:F.mono }}>{pace.requiredRateKg} kg/wk</strong></span>:<span>Original deadline passed</span>}
-              {pace.actualRateKg != null && <span>Actual: <strong style={{ color:C.teal, fontFamily:F.mono }}>{pace.actualRateKg} kg/wk</strong></span>}
-              <span>Planning max: <strong style={{ color:C.text, fontFamily:F.mono }}>{pace.safeRateKg} kg/wk</strong></span>
+            <div style={{marginTop:14,paddingTop:14,borderTop:`1px solid ${C.borderSoft}`}}>
+              <div style={{display:'grid',gridTemplateColumns:'repeat(3,minmax(0,1fr))',gap:12,fontSize:14,color:C.textSub}}>
+                {[
+                  ['Observed', pace.actualRateKg],
+                  ['Current plan', pace.idealRateKg],
+                  ['Deadline needs', pace.requiredRateKg],
+                ].map(([label,rate])=><div key={label}><div>{label}</div><strong style={{color:C.text,fontFamily:F.mono,fontSize:13}}>{rate==null?'—':`${rate} kg/wk`}</strong></div>)}
+              </div>
+              <div style={{fontSize:13,color:pace.deadlineStatus==='behind'?C.orange:C.textSub,marginTop:10}}>
+                {pace.deadlineStatus==='passed' ? 'Original deadline passed.' : pace.deadlineStatus==='behind' ? 'Recent pace is behind the deadline.' : 'Recent pace meets the deadline requirement.'}
+                {' '}The current-plan rate comes from your prescribed deficit; the projected date uses observed loss.
+              </div>
             </div>
           )}
         </div>
@@ -291,7 +270,7 @@ export default function CutIQTab({ setup, allLogs, adaptiveTDEE, dayPlan, onUseA
           {checkInDue && <span style={{ fontSize:10, color:C.accent, background:'rgba(167,139,250,0.12)', border:`1px solid ${C.accent}44`, padding:'3px 10px', borderRadius:20, fontWeight:700 }}>DUE</span>}
         </div>
         <div style={{ fontSize:12.5, color:C.textSub, marginBottom:14, lineHeight:1.5 }}>
-          Keep logging in Hevy — just tell me how your main lifts feel vs last week. This informs a rough composition estimate; changes in strength do not measure muscle loss.
+          How do your main lifts feel compared with last week?
         </div>
         <div style={{ display:'grid', gridTemplateColumns:mobile?'1fr 1fr':'repeat(4,1fr)', gap:8 }}>
           {STRENGTH_OPTS.map(o=>(
@@ -326,9 +305,9 @@ export default function CutIQTab({ setup, allLogs, adaptiveTDEE, dayPlan, onUseA
       </div>
 
       {/* ─── Body composition + re-anchor ─── */}
-      <div style={card()}>
-        <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:14 }}>
-          <div style={{ fontFamily:F.head, fontWeight:700, fontSize:15 }}>Body Composition</div>
+      <details style={card()}>
+        <summary style={{fontFamily:F.head,fontWeight:700,fontSize:15,cursor:'pointer'}}>Body Composition</summary>
+        <div style={{ display:'flex', justifyContent:'flex-end', alignItems:'center', margin:'14px 0' }}>
           <button style={btn(false,true)} onClick={()=>{ setAnchorForm({ weight:curWeight?.toFixed(1)||'', bf:'' }); setEditAnchor(true) }}>Re-anchor</button>
         </div>
         {bodyComp ? (
@@ -374,29 +353,7 @@ export default function CutIQTab({ setup, allLogs, adaptiveTDEE, dayPlan, onUseA
             </div>
           </div>
         )}
-      </div>
-
-      {/* ─── Live TDEE estimate ─── */}
-      {tdeeEst && (
-        <div style={card()}>
-          <div style={{ display:'inline-flex', alignItems:'center', gap:8, fontFamily:F.head, fontWeight:700, fontSize:15, marginBottom:14 }}><Icon name="beaker" size={16} color={C.accent} /> Learned TDEE Estimate</div>
-          <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:10 }}>
-            {[
-              { label:'Observed estimate',   val:`${tdeeEst.tdee}`,       color:C.accent },
-              { label:'Avg intake',  val:`${tdeeEst.avgIntake}`,  color:C.text },
-              { label:'Rate',        val:`${tdeeEst.weeklyRateKg} kg/wk`, color:tdeeEst.weeklyRateKg<0?C.teal:C.orange },
-            ].map(s=>(
-              <div key={s.label} style={{ textAlign:'center', background:'rgba(255,255,255,0.02)', borderRadius:12, padding:'14px 8px', border:`1px solid ${C.borderSoft}` }}>
-                <div style={{ fontFamily:F.mono, fontSize:19, fontWeight:700, color:s.color }}>{s.val}</div>
-                <div style={{ fontSize:11, color:C.textSub, marginTop:4 }}>{s.label}</div>
-              </div>
-            ))}
-          </div>
-          <div style={{ fontSize:11.5, color:C.textFaint, marginTop:12, lineHeight:1.5 }}>
-            Last accepted window ending {fmtD(tdeeEst.lastDate)} covers {tdeeEst.spanDays + 1} calendar dates. The estimate uses {tdeeEst.dataPoints} days of food and steps between morning weights. The maintenance baseline in Calorie Strategy changes gradually.
-          </div>
-        </div>
-      )}
+      </details>
 
     </div>
   )

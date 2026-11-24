@@ -443,6 +443,78 @@ test("learning ends on log fourteen even with insufficient evidence and retries 
   const noFoodOrSteps = getAdaptiveTDEE(s, logs.map(l => ({ date:l.date, weight:l.weight })), logs[13].date);
   assert.deepEqual([noFoodOrSteps.calibration.loggedDays, noFoodOrSteps.calibration.foodDays, noFoodOrSteps.calibration.stepDays], [14,0,0]);
 });
+
+test("the two-week checkpoint shows separate planning and first eligible calibration dates", () => {
+  const s = { ...setup, startDate: '2026-11-11', manualCalTarget: '' };
+  const logs = Array.from({length:29}, (_,i) => full({date:shiftDay(s.startDate,i),weight:85-i*.15/7}));
+  const before = getAdaptiveTDEE(s, logs, '2026-11-23');
+  assert.equal(before.calibration.nextPlanReviewDate, '2026-11-25');
+  assert.equal(before.calibration.firstEligibleReviewDate, '2026-11-24');
+  assert.equal(before.calibration.nextReviewDate, '2026-11-24');
+  assert.equal(before.isDataDriven, false);
+  const checkpoint = getAdaptiveTDEE(s, logs, '2026-11-24');
+  assert.ok(checkpoint.projection.dateMid);
+  assert.equal(checkpoint.calibration.status, 'calibrated');
+  assert.equal(checkpoint.calibration.nextPlanReviewDate, '2026-11-25');
+  assert.equal(checkpoint.calibration.nextReviewDate, '2026-12-02');
+  assert.equal(checkpoint.calibration.weighIns, 14);
+  assert.equal(checkpoint.calibration.foodDays, 14);
+  assert.equal(checkpoint.calibration.stepDays, 14);
+  assert.equal(checkpoint.isDataDriven, true);
+  assert.equal(checkpoint.calibration.lastAcceptedReview, '2026-11-24');
+});
+
+test("restarted learning completes on fourteen new logged dates and keeps food reviews separate", () => {
+  const s = { ...setup, startDate:'2026-11-11', calibrationSince:'2026-11-21', manualCalTarget:'' };
+  const logs = Array.from({length:43}, (_,i) => full({date:shiftDay(s.startDate,i),weight:85-i*.15/7}));
+  const waiting = getAdaptiveTDEE(s, logs, '2026-12-03');
+  assert.equal(waiting.isDataDriven, false);
+  assert.equal(waiting.calibration.status, 'learning');
+  assert.equal(waiting.calibration.firstEligibleReviewDate, '2026-12-04');
+  assert.equal(waiting.calibration.nextReviewDate, '2026-12-04');
+  const ready = getAdaptiveTDEE(s, logs, '2026-12-04');
+  assert.equal(ready.isDataDriven, true);
+  assert.equal(ready.calibration.nextPlanReviewDate, '2026-12-09');
+  assert.equal(ready.calibration.nextReviewDate, '2026-12-16');
+});
+
+test("a maintenance water hold cannot promise a calibration review before it ends", () => {
+  const s = { ...setup, startDate:'2026-11-01', manualCalTarget:'' };
+  const logs = [18,19,20].map(day => full({date:`2026-11-${day}`,weight:78.8}));
+  const result = getAdaptiveTDEE(s, logs, '2026-11-24');
+  assert.equal(result.calibration.status, 'transition_hold');
+  assert.ok(result.calibration.nextReviewDate >= shiftDay(result.maintenanceSince,28));
+  assert.equal(result.calibration.nextReviewDate,shiftDay(result.maintenanceSince,28));
+});
+
+test("deficit explanations identify the binding limit without changing the calorie prescription", () => {
+  const s = {...setup,manualCalTarget:'',goalWeight:60,cutLength:14};
+  const automatic = getAdaptiveTDEE(s, [], date);
+  assert.equal(automatic.maxDeficit, Math.round(automatic.base*.25));
+  assert.equal(automatic.deficitLimit, 'maintenance_fraction');
+  assert.equal(automatic.atDeficitLimit, true);
+  assert.ok(Math.abs(automatic.base-automatic.target-automatic.maxDeficit)<=1);
+  const manual = getAdaptiveTDEE({...s,manualCalTarget:2000}, [], date);
+  assert.equal(manual.target,2000);
+  assert.equal(manual.atDeficitLimit,false);
+  const rate = getAdaptiveTDEE({...s,activity:'extra'}, [], date);
+  assert.equal(rate.deficitLimit,'weight_rate');
+  const floor = getAdaptiveTDEE({...s,age:70,height:140,sex:'female',startWeight:50,goalWeight:45,activity:'sed'}, [], date);
+  assert.equal(floor.valid,true);
+  assert.equal(floor.maxDeficit,0);
+  assert.equal(floor.deficitLimit,'food_floor');
+});
+
+test("pace can match the current calorie plan while remaining behind the deadline", () => {
+  const s = {...setup,startDate:'2026-11-01',goalWeight:60,cutLength:60,manualCalTarget:''};
+  const logs = Array.from({length:22}, (_,i) => full({date:shiftDay(s.startDate,i),weight:85-i*.6/7}));
+  const result = getAdaptiveTDEE(s, logs, logs.at(-1).date);
+  assert.equal(result.review.status,'on_track');
+  assert.equal(result.review.deadlineStatus,'behind');
+  assert.equal(result.review.actualRateKg,.6);
+  assert.ok(result.review.requiredRateKg > result.review.idealRateKg);
+  assert.equal(result.atDeficitLimit,false, 'A held issued allowance must not be mislabeled as the current maximum deficit');
+});
 test("missing later food holds the learned estimate and identifies the date to fix", () => {
   const logs = series(43),
     s = { ...setup, startDate: logs[0].date };

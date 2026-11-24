@@ -1,5 +1,11 @@
 # CUTIQ simplification and robustness audit
 
+## 24 November 2026 UI cleanup and review clarity
+
+Cut IQ starts with the projection; its Calorie Strategy, Nutrition sufficiency and duplicate learned-TDEE cards are removed. Body composition opens on demand. Today has a collapsed Target details section for calibration reasons, fixed overrides, separate planning/calibration dates, independent logging counts and automatic deficit limits. Last adjustment is relabeled Last accepted calibration review. Cut IQ separates observed pace, current prescribed pace and the deadline requirement. Coach legends, motivational filler and duplicate macro bars are removed; micronutrients and food profiles share a collapsed Nutrition section. The cleanup preserves the newer model version 8, including first review on the 14th logged date, issued daily targets, weekly food decisions, activity credits and account flows.
+
+Regression coverage includes the two-week checkpoint, first eligible calibration date, profile-reset scheduling, maintenance holds, binding deficit limits and a deadline lag despite meeting the current plan. Browser checks exercise removal of the two requested cards, disclosure controls, manual-to-adaptive mode, learning/missing-data explanations, desktop/mobile overflow and the retained logging, nutrition, progress and workout flows.
+
 ## 16 November 2026 follow-up
 
 The food-complete and final-step switches were gating legitimate logs in both habit scoring and calorie calibration. Those controls and gates are removed. Saved daily values now count automatically, including legacy logs with false or absent switches. Missing records remain unknown; explicitly recorded zeros remain real facts. Retired metadata alone cannot create an import-review requirement.

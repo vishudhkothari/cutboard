@@ -646,7 +646,7 @@ export function paceController({
     headline = `Losing ${actualRate.toFixed(2)} kg/wk — above the planning ceiling`
     actions = [
       `You're above the muscle-sparing ceiling (~${safeRateKg.toFixed(2)} kg/wk).`,
-      'Review the allowance and recovery in Calorie Strategy before another change.',
+      "Review Today's allowance and recovery before another change.",
       'Review several weeks of trend; early water changes can exaggerate the apparent rate.',
     ]
   } else if (onTrack) {
@@ -718,7 +718,7 @@ export function paceController({
 
   if (status === 'lever_calories') {
     headline='Review calorie calibration'
-    actions=['Keep logging food, steps and morning weights.', 'Use the target in Calorie Strategy; its weekly review adjusts the estimate from actual results.', 'If the allowance reaches its floor, review the timeline instead of stacking further calorie cuts.']
+    actions=['Keep logging food, steps and morning weights.', "Use Today's calorie target; its weekly review adjusts the estimate from actual results.", 'If the allowance reaches its floor, review the timeline instead of stacking further calorie cuts.']
   }
   if (status === 'lever_steps') {
     headline = `${gaining ? 'Rising trend' : 'Slower trend'} — review logs and movement`
