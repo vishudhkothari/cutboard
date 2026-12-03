@@ -45,6 +45,9 @@ export default function TargetDetails({ plan, energy, onUseAutomatic }) {
       <dl style={{margin:'12px 0'}}>
         {row('Estimated baseline maintenance', kcal(energy.base))}
         {row('Baseline food target', kcal(energy.target))}
+        {row('Usual steps', energy.profile.stepGoal.toLocaleString())}
+        {row('Activity reference steps', energy.profile.activityReferenceSteps.toLocaleString())}
+        {energy.isManual && row('Fixed calorie override', kcal(energy.profile.manualCalTarget))}
         {row('Steps vs usual', `${energy.stepCredit > 0 ? '+' : ''}${kcal(energy.stepCredit)}`)}
         {row(energy.base >= energy.target ? 'Current baseline deficit' : 'Current baseline surplus', kcal(Math.abs(energy.base-energy.target)))}
         {energy.phase === 'cut' && <>

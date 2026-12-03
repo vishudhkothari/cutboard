@@ -9,6 +9,7 @@
      QA of every tab, and handy as a "try it" link for friends.
 ═══════════════════════════════════════════════════════════════ */
 import { restoredSetup, restoredLogs } from './compatData.js'
+import { LEGACY_TIME_ZONE, shiftDay, today } from './calendar.js'
 
 export const DEMO =
   (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_DEMO === '1')
@@ -16,10 +17,7 @@ export const DEMO =
 // A fake Supabase session so <App> skips the AuthScreen in demo mode.
 export const demoSession = { user: { id: 'demo-user', email: 'demo@cutboard.app' } }
 
-/* ── date helpers (local-noon, matches the app's todayStr) ──────── */
-const pad = n => String(n).padStart(2, '0')
-const dstr = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
-const daysAgo = n => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - n); return dstr(d) }
+const daysAgo = n => shiftDay(today(LEGACY_TIME_ZONE), -n)
 
 const SPAN = 11           // started 11 days ago → today is Day 12 of 60
 const START_W = 76.7
@@ -131,43 +129,57 @@ buildLogs().forEach(l => { seed[`log:${l.date}`] = l })
 
 // In-memory, Promise-returning store with the same surface as lib/store.js
 const DEMO_KEY = 'cutboard:demo:v3'
-const previous = typeof localStorage !== 'undefined' ? localStorage.getItem(DEMO_KEY) : null
-const mem = new Map(previous ? JSON.parse(previous) : Object.entries(seed))
-if (DEMO && !previous && typeof localStorage !== 'undefined') {
-  const oldDocument = localStorage.getItem('cutiq:v2:demo')
-  if (oldDocument) {
-    const value = JSON.parse(oldDocument)
-    if (value?.profile) {
-      mem.clear()
-      mem.set('setup',restoredSetup(null,value))
-      restoredLogs([],{value}).forEach(log => mem.set(`log:${log.date}`,log))
+const FOODS_KEY = 'shared_foods:demo'
+let memory
+function demoData() {
+  if (memory) return memory
+  try {
+    const previous = localStorage.getItem(DEMO_KEY)
+    if (previous) {
+      memory = new Map(JSON.parse(previous))
+    } else {
+      const document = JSON.parse(localStorage.getItem('cutiq:v2:demo'))
+      if (document?.profile) {
+        memory = new Map([['setup', restoredSetup(null, document)]])
+        for (const log of restoredLogs([], { value: document })) memory.set(`log:${log.date}`, log)
+      }
     }
+  } catch {
+    // Saved demo data is optional. A malformed copy can be replaced by a new demo save.
   }
+  memory ??= new Map(Object.entries(seed))
+  return memory
 }
-const persist = () => { if (typeof localStorage !== 'undefined') localStorage.setItem(DEMO_KEY,JSON.stringify([...mem])) }
+function persist(next) {
+  localStorage.setItem(DEMO_KEY, JSON.stringify([...next]))
+  memory = next
+}
 const clone = v => (v == null ? v : JSON.parse(JSON.stringify(v)))
 
 export const demoStore = {
-  async get(key) { return mem.has(key) ? clone(mem.get(key)) : null },
-  useUser() {},
-  async set(key, value) {
-    mem.set(key, clone(value))
-    try { persist(); return true } catch (error) { console.error('Demo save failed',error); return false }
+  async get(key) { return clone(demoData().get(key) ?? null) },
+  async write(key, value) {
+    try {
+      persist(new Map(demoData()).set(key, clone(value)))
+      return { ok: true }
+    } catch {
+      return { ok: false, kind: 'temporary' }
+    }
   },
-  async list(prefix) { return [...mem.keys()].filter(k => k.startsWith(prefix)) },
+  async set(key, value) { return (await demoStore.write(key, value)).ok },
   async getByPrefix(prefix) {
-    return [...mem.entries()].filter(([k]) => k.startsWith(prefix)).map(([, v]) => clone(v)).filter(Boolean)
+    return [...demoData()].filter(([key]) => key.startsWith(prefix)).map(([, value]) => clone(value))
   },
-  async clearAll({ preserveKeys = [] } = {}) {
-    const preserved = Object.fromEntries(preserveKeys.filter(key => mem.has(key)).map(key => [key, mem.get(key)]))
-    mem.clear()
-    Object.entries(preserved).forEach(([key, value]) => mem.set(key, value))
-    persist()
-    return true
+  async resetRows({ preserveKeys = [] } = {}) {
+    persist(new Map([...demoData()].filter(([key]) => key === FOODS_KEY || preserveKeys.includes(key))))
   },
-  async getSharedFoods() { return [] },
-  async addSharedFood() { return true },
-  async uploadPhoto() { return null },
+  async clearPhotos() {},
+  async getSharedFoods() { return clone(demoData().get(FOODS_KEY) ?? []) },
+  async addSharedFood(food) {
+    const foods = (await demoStore.getSharedFoods()).filter(item => item.id !== food.id)
+    persist(new Map(demoData()).set(FOODS_KEY, [...foods, { ...food, canEdit: true }]))
+  },
+  async uploadPhoto() { throw new Error('Progress photo uploads require an account.') },
   async listPhotos() { return [] },
   async photoUrl() { return null },
   async deletePhoto() { return true },

@@ -1,57 +1,66 @@
-# CUTIQ / CUTBOARD
+# CUTBOARD
 
-The familiar cutting dashboard with five tabs and one shared daily calorie model.
+[Open Cutboard](https://cutboard-mu.vercel.app/). The web app has five tabs for daily logs, nutrition, progress, Cut IQ and workouts. One daily plan supplies the calorie and movement targets. Each account's logging time zone determines Today on every device.
 
-- **Today:** calorie ring, macros, coach, meals and food search, weight, sleep and steps. Optional Target details explains review dates, calibration holds and deficit limits. Saved totals count automatically.
-- **Nutrition:** macros, history, saved meals and recipe builder, with micronutrients and food profiles in a collapsed section.
-- **Progress:** a yearly diet/steps/sleep consistency heatmap with habit filters, streaks and daily details; weight/sleep/steps charts, measurements and private photos.
-- **Cut IQ:** projections, strength check-ins, pace, weight trend and optional refeed advice. Body composition expands on demand; Calorie Strategy and Nutrition sufficiency cards are removed.
-- **Workout:** routines, live sets, rest timer, PRs and workout history.
+- **Today** records food, weight, sleep and steps. Target details shows the fixed override, the activity reference and the last calorie review.
+- **Nutrition** shows intake and adherence, recipes and micronutrient estimates.
+- **Progress** shows consistency, measurements and private photos.
+- **Cut IQ** shows the current pace separately from dated food decisions, plus strength check-ins and body composition.
+- **Workout** keeps the live session while you switch tabs. Finish saves it to account history.
 
-Extra steps above the usual baseline earn **40 kcal per 1,000 steps**. A 2,000 kcal allowance becomes 2,200 after 5,000 extra steps; estimated expenditure rises by the same 200, preserving the planned net deficit. Schedule, fasting, zigzag and Active Cut have been removed from the active app. Old settings no longer affect the live allowance.
+The model credits 40 kcal per 1,000 additional steps above the usual baseline, subject to the intake floor. It starts its first review on the 14th distinct logged date. Accepted calorie estimates also require sufficient matched food, movement and weigh-ins. See [the model and evidence](docs/MODEL.md).
 
-## Run
+## Run and verify
 
-Use Node 20.19+ or 22.12+ for Vite 7.
+Use Node 20.19+ or 22.12+ for Vite 7. The CI runs Node 24.
 
 ```powershell
-npm.cmd install
+npm.cmd ci
 npm.cmd run dev
 ```
 
-Account mode uses `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` from `.env.local`, with the existing Supabase schema and private photo bucket. No schema migration is needed. Use `supabase_schema.sql` for a new project; existing deployments retain their configuration.
-
-For a separate local demo:
+Account mode uses `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`. To work with local demo data, set `VITE_DEMO=1` before starting Vite. Demo data stays in the browser. Production uses account mode with `VITE_DEMO=0`.
 
 ```powershell
-$env:VITE_DEMO='1'
-npm.cmd run dev -- --host 127.0.0.1 --port 5173
-```
-
-Demo edits persist under `cutboard:demo:v3` in this browser. Demo mode never signs in to a real account. For production, disable `VITE_DEMO` and configure Supabase. An explicit environment value overrides a local file.
-
-## Checks
-
-```powershell
-npm.cmd test
 npm.cmd run lint
-npm.cmd run build
-npm.cmd run test:browser
-npm.cmd run test:consistency
+npm.cmd test
+npm.cmd run test:e2e
+npm.cmd audit --audit-level=high
 ```
 
-The browser check expects the demo server at port 5173 and uses a fresh headless Edge context. Set `BROWSER_CHANNEL` or `TEST_URL` if needed. Screenshots go to ignored `artifacts/`.
+The browser runner builds isolated demo and account fixtures, uses loopback previews and runs all five smoke suites. It defaults to Edge on Windows. Set `BROWSER_CHANNEL=chromium` after installing Chromium with Playwright on other platforms. Fixture requests never use live account data. The [checks workflow](.github/workflows/checks.yml) runs these checks on main and its pull requests. Run the same checks before publishing a build.
 
-The consistency heatmap counts logged food within 5% of its calorie goal (with at least 75 kcal tolerance), logged steps at goal, and 7+ hours of logged sleep. No completion checkboxes are required, including for older logs whose switches were left off. Today updates while logging; its last saved values remain the day's totals. Empty days stay unknown. Captured daily goals stay attached to historical days. Older days without captured goals use the plan reconstructed for that date. An unfinished today does not break yesterday’s streak.
+## Supabase setup and upgrade
 
-`npm.cmd run test:cloud` expects an account-mode production preview at port 5174. Build with `VITE_DEMO=0`, `VITE_SUPABASE_URL=https://cutiq-test.invalid` and `VITE_SUPABASE_ANON_KEY=fixture-key`, then run `npm.cmd run preview -- --host 127.0.0.1 --port 5174`. Every external request is intercepted; authentication and storage are fixtures. This does not test live RLS or modify real account data. `npm.cmd run test:accounts` uses the same preview with two separate fixture IDs and JWT-aware request checks; it exercises switching accounts during delayed reads/writes, profile conflicts and recovery of an interrupted edit.
+Run [supabase_schema.sql](supabase_schema.sql) in the project's SQL editor to install or upgrade the policies. This keeps existing rows and makes the photo bucket private. Each account can manage its own rows and photos. App accounts can read the shared food library and can edit the foods they own.
 
-## Code and data
+In **Authentication → Sign In / Up**, turn off **Allow new users to sign up** if access is invite-only. Use the Auth dashboard to administer the existing accounts and invites. The web build exposes sign-in. The Supabase setting controls signup at the server.
 
-`src/lib/planEngine.js` resolves the baseline, movement, fixed goal, phase, pace, projection and final plan from `modelInputs.js` validation. `cutEngine.js` retains pure trend, macro, calibration and advisory helpers; older controller exports are not active target setters. `App.jsx`, `CutIQTab.jsx` and `WorkoutTab.jsx` retain the original interface. `cloudData.js` handles scoped, ordered, revision-checked persistence; `compatData.js` bridges the temporary v2 document back into the original rows without rewriting data on load.
+Confirm these settings on the actual project before promoting an account-mode deployment. Browser fixtures check app behavior independently of the live policies.
 
-Original recipes, workouts, sleep, measurements and photos remain available. Conflicting old profile/day versions require visible review; a whole-document timestamp cannot silently select a profile. Identical facts preserve historical targets and classic-only fields survive. Account-bound stores and keyed workspaces isolate sessions; revision-checked writes and account-scoped recovery drafts protect interrupted edits. Original source is preserved under `legacy/`; the replaced interface is also preserved in Git history.
+```sql
+select schemaname, tablename, policyname, roles, cmd, qual, with_check
+from pg_policies
+where (schemaname = 'public' and tablename in ('user_data', 'shared_foods'))
+   or (schemaname = 'storage' and tablename = 'objects');
 
-See [audit](docs/REBUILD-AUDIT.md) and [model/evidence](docs/MODEL.md). Software tests verify consistent accounting, not exact biological expenditure or guaranteed fat loss.
+select id, public from storage.buckets where id = 'progress-photos';
+```
 
-Cut IQ counts each date with saved food, steps or a weigh-in from the start of the cut, including today. It runs the first calorie review on the 14th logged date. Target details in Today shows how many days remain, a projected review date if you log daily, and separate food, step and weigh-in counts. If the first review needs better evidence, the app explains the gap and rechecks when records change. Once an estimate is accepted, weekly reviews can adjust maintenance by up to 100 kcal per review. The estimator matches food and steps between morning weigh-ins and can use well-covered stretches across a gap. Weak or stale evidence holds the previous allowance. Two slow reviews at the issued targets can lower the adaptive baseline by up to 100 kcal/day, followed by at least 14 days of observation. Fast loss or declining strength blocks reductions. Manual targets show the suggested change for review. Removing the duplicate Weekly Review card does not remove this automatic learning. A missed deadline does not end an unfinished cut; repeated goal-level weights transition it to maintenance. These are tested software behaviors, not a guarantee of individual fat loss or a completion date.
+## Account data and recovery
+
+Profiles without a saved time zone use Asia/Kolkata. Change the zone in Settings when needed. The app assigns dates in that zone and keeps previously saved dates.
+
+An interrupted or conflicting daily save offers a comparison between cloud and local values. Sign-out flushes pending edits and keeps recoverable drafts on this device. Classic and v2 disagreements display both copies. A historical plan keeps its original issued allowance, including a legacy zero.
+
+Reset removes the account rows except recipes. It then removes private photos. A photo failure shows the completed database reset and offers a separate retry. Settings exports logs and settings as JSON, including diagnostics and a photo file list. Use the photo viewer to open the actual images.
+
+The deployed build identifier is visible in Settings. Use it and the JSON diagnostics when comparing the same day on two devices.
+
+## Code map
+
+- `src/App.jsx` starts the session. `src/AccountWorkspace.jsx` connects the tabs, settings and account data.
+- `src/lib/cloudData.js`, `accountStorage.js` and `useDailyLogs.js` handle revisions, date-level saves and recovery.
+- `src/lib/compatData.js` reconciles old records. `src/lib/planEngine.js` calculates targets and reuses review results for historical scoring.
+- `src/components/` contains the tab interfaces, editors and settings. Charts and Workout load on demand.
+- `legacy/` holds the original tracker for reference. The previous [rebuild audit](docs/REBUILD-AUDIT.md) records earlier behavior and decisions.

@@ -5,22 +5,16 @@ import { Icon } from './lib/icons'
 import {
   trendWeight,
   suggestRefeed,
-  proteinTargetForWeight, normalizeStepTarget,
+  proteinTargetForWeight,
 } from './lib/cutEngine'
 import { hasSteps } from './lib/planEngine'
 
-// date-only strings parse as UTC midnight in new Date() — pin to local noon
-const fmtD = d => d ? new Date(typeof d === 'string' ? d + 'T12:00:00' : d).toLocaleDateString('en-IN',{day:'2-digit',month:'short'}) : '—'
-const pad2 = n => String(n).padStart(2, '0')
-const localDateStr = (d = new Date()) => `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())}`
-const addDays = (s, n) => { const d = new Date(s + 'T12:00:00'); d.setDate(d.getDate() + n); return localDateStr(d) }
-const daysBetween = (from, to = localDateStr()) => Math.max(0,
-  Math.floor((new Date(to + 'T12:00:00') - new Date(from + 'T12:00:00')) / 86400000)
-)
+import { daySpan, fmtDate, shiftDay as addDays } from './lib/calendar'
+
+const fmtD = date => date ? fmtDate(date) : '-'
 const STATUS_COLOR = {
-  on_track:C.teal, lever_steps:C.blue, lever_cardio:C.purple, lever_calories:C.orange,
-  too_fast:C.orange, muscle_risk:C.red, too_slow:C.gold, learning:C.textSub,
-  gaining:C.red, reached:C.teal, movement_adherence:C.orange, movement_hold:C.textSub,
+  on_track: C.teal, too_fast: C.orange, too_slow: C.gold, learning: C.textSub,
+  gaining: C.red, reached: C.teal, calorie_hold: C.orange,
 }
 const STRENGTH_OPTS = [
   { id:'up',          label:'Up',           desc:'Lifts climbing' },
@@ -29,8 +23,8 @@ const STRENGTH_OPTS = [
   { id:'down',        label:'Down',          desc:'Clearly weaker' },
 ]
 
-export default function CutIQTab({ setup, allLogs, adaptiveTDEE, cutData, onSaveCutData }) {
-  // cutData = { anchor, strengthSignal, strengthWeek, cardioMin } — owned by
+export default function CutIQTab({ setup, allLogs, adaptiveTDEE, asOfDate, cutData, onSaveCutData }) {
+  // cutData = { anchor, strengthSignal, strengthWeek } — owned by
   // App (single source of truth: the anchor also drives Header/Progress)
   const mobile = useIsMobile()
   const [editAnchor, setEditAnchor] = useState(false)
@@ -40,7 +34,7 @@ export default function CutIQTab({ setup, allLogs, adaptiveTDEE, cutData, onSave
 
   // ── derived model outputs ──────────────────────────────────
   const trend=useMemo(()=>trendWeight(allLogs),[allLogs])
-  const weeksIntoCut=setup?.startDate?daysBetween(setup.startDate)/7:0
+  const weeksIntoCut = setup?.startDate ? Math.max(0, daySpan(setup.startDate, asOfDate)) / 7 : 0
   const bodyComp=adaptiveTDEE.bodyComp
   const currentBF=adaptiveTDEE.currentBF
   const curWeight=adaptiveTDEE.currentWeight
@@ -51,20 +45,20 @@ export default function CutIQTab({ setup, allLogs, adaptiveTDEE, cutData, onSave
   const inMaintenance=adaptiveTDEE.phase==='maintenance'
   // Advisory adherence uses finished calendar days. A partly logged today
   // must not manufacture a plateau or suppress a fully logged prior window.
-  const priorLogs=useMemo(()=>allLogs.filter(log=>log.date<localDateStr()),[allLogs])
+  const priorLogs=useMemo(()=>allLogs.filter(log=>log.date<asOfDate),[allLogs,asOfDate])
   const movementAdherence=useMemo(()=>{
-    const end=addDays(localDateStr(),-1),start=addDays(end,-13)
+    const end=addDays(asOfDate,-1),start=addDays(end,-13)
     const byDate=new Map(priorLogs.map(log=>[log.date,log]))
     const days=Array.from({length:14},(_,i)=>byDate.get(addDays(start,i)))
     return days.every(log=>hasSteps(log)&&log.steps>=currentSteps*.95)?1:0
-  },[priorLogs,currentSteps])
+  },[priorLogs,currentSteps,asOfDate])
 
   // refeed / diet-break advisor (cut phase only — pointless in maintenance)
-  const refeed = useMemo(() => !inMaintenance && adaptiveTDEE.isDataDriven ? suggestRefeed({
+  const refeed = useMemo(() => adaptiveTDEE.phase === 'cut' && adaptiveTDEE.isDataDriven ? suggestRefeed({
     logs: priorLogs, weeksIntoCut, maintenance: adaptiveTDEE?.base || 0, currentWeight: curWeight,
     targetCalories: adaptiveTDEE?.target,
-    movementAdherence,
-  }) : null, [priorLogs, weeksIntoCut, adaptiveTDEE.isDataDriven, adaptiveTDEE?.base, adaptiveTDEE?.target, inMaintenance, curWeight, movementAdherence])
+    movementAdherence, asOfDate, proteinFactor: cutData?.proteinFactor,
+  }) : null, [priorLogs, weeksIntoCut, adaptiveTDEE.isDataDriven, adaptiveTDEE?.base, adaptiveTDEE?.target, adaptiveTDEE.phase, curWeight, movementAdherence, asOfDate, cutData?.proteinFactor])
 
   // weekly strength check-in due?
   const thisWeek = Math.max(0,Math.floor(weeksIntoCut))
@@ -194,37 +188,10 @@ export default function CutIQTab({ setup, allLogs, adaptiveTDEE, cutData, onSave
             ))}
           </div>
 
-          {pace.recommendedSteps != null && pace.recommendedSteps !== currentSteps && (
-            <div style={{ marginTop:12, paddingTop:12, borderTop:`1px solid ${C.borderSoft}`, display:'flex', justifyContent:'space-between', alignItems:'center', gap:12, flexWrap:'wrap' }}>
-              <span style={{ fontSize:12, color:C.textSub }}>
-                Dynamic step target: <strong style={{ color:C.text }}>{normalizeStepTarget(pace.recommendedSteps, currentSteps).toLocaleString()}/day</strong>
-              </span>
-              <button style={btn(true, true)} onClick={() => save({ ...(cutData || {}), stepGoal:normalizeStepTarget(pace.recommendedSteps, currentSteps), stepGoalChangedAt:localDateStr() })}>
-                Apply step target
-              </button>
-            </div>
-          )}
-
-          {/* Zone 2 cardio prescription */}
-          {pace.cardioRx && (
-            <div style={{ marginTop:12, background:'rgba(167,139,250,0.08)', border:`1px solid ${C.purple}33`, borderRadius:12, padding:'13px 15px' }}>
-              <div style={{ display:'inline-flex', alignItems:'center', gap:7, fontFamily:F.head, fontWeight:700, fontSize:13, color:C.purple, marginBottom:8 }}><Icon name="compass" size={14} color={C.purple} /> Zone 2 Prescription</div>
-              {[
-                ['Dose', `${pace.cardioRx.sessions} (${pace.cardioRx.weeklyMin} min/week)`],
-                ['Intensity', pace.cardioRx.intensity],
-                ['What', pace.cardioRx.what],
-                ['When', pace.cardioRx.when],
-              ].map(([k,v])=>(
-                <div key={k} style={{ display:'flex', gap:10, fontSize:12, marginBottom:5 }}>
-                  <span style={{ color:C.textSub, width:64, flexShrink:0 }}>{k}</span>
-                  <span style={{ color:C.text }}>{v}</span>
-                </div>
-              ))}
-              <button style={{ ...btn(true, true), marginTop:6 }} onClick={() => save({ ...(cutData || {}), cardioMin:pace.cardioRx.weeklyMin, cardioPlan:pace.cardioRx })}>
-                Apply cardio plan to Today
-              </button>
-            </div>
-          )}
+          {adaptiveTDEE.foodReview && <details style={{ marginTop: 14, color: C.textSub, fontSize: 13 }}>
+            <summary style={{ cursor: 'pointer' }}>Last food review ({fmtD(adaptiveTDEE.foodReview.date)})</summary>
+            <p>{adaptiveTDEE.foodReview.reason}</p>
+          </details>}
 
           {/* rate readout — only once we have a real measured rate */}
           {!pace.learning && (
@@ -274,7 +241,7 @@ export default function CutIQTab({ setup, allLogs, adaptiveTDEE, cutData, onSave
         </div>
         <div style={{ display:'grid', gridTemplateColumns:mobile?'1fr 1fr':'repeat(4,1fr)', gap:8 }}>
           {STRENGTH_OPTS.map(o=>(
-            <button key={o.id} onClick={()=>{ buzz(12); const report={ weekKey:thisWeek, signal:o.id, recordedAt:localDateStr() }; save({ ...cutData, strengthSignal:o.id, strengthWeek:thisWeek, strengthReports:[...(cutData?.strengthReports||[]).filter(r=>r.weekKey!==thisWeek), report] }) }}
+            <button key={o.id} onClick={()=>{ buzz(12); const report={ weekKey:thisWeek, signal:o.id, recordedAt:asOfDate }; save(current => ({ ...current, strengthSignal: o.id, strengthWeek: thisWeek, strengthReports: [...(Array.isArray(current.strengthReports) ? current.strengthReports : []).filter(r => r && Number(r.weekKey) !== thisWeek), report] })) }}
               style={{ ...btn(adaptiveTDEE.strengthSignal===o.id,true), flexDirection:'column', display:'flex', alignItems:'center', gap:3, padding:'12px 6px', textAlign:'center' }}>
               <span style={{ fontWeight:700 }}>{o.label}</span>
               <span style={{ fontSize:10, color:adaptiveTDEE.strengthSignal===o.id?'#0a0612':C.textSub }}>{o.desc}</span>
@@ -342,12 +309,11 @@ export default function CutIQTab({ setup, allLogs, adaptiveTDEE, cutData, onSave
               <div><label style={LBL}>Body fat %</label><input style={inp()} type="number" inputMode="decimal" step="0.1" value={anchorForm.bf} placeholder="e.g. 19" onChange={e=>setAnchorForm(p=>({...p,bf:e.target.value}))} /></div>
             </div>
             <div style={{ display:'flex', gap:8 }}>
-              <button style={btn(true,true)} onClick={()=>{
+              <button style={btn(true,true)} onClick={async ()=>{
                 if(!anchorForm.weight||!anchorForm.bf) return
                 if(!Number.isFinite(+anchorForm.bf) || +anchorForm.bf < 3 || +anchorForm.bf > 65){ alert('Body fat % must be between 3 and 65.'); return }
                 if(!Number.isFinite(+anchorForm.weight) || +anchorForm.weight < 35 || +anchorForm.weight > 350){ alert('Weight must be in kilograms (35–350).'); return }
-                save({ ...cutData, anchor:{ date:localDateStr(), weight:+anchorForm.weight, bf:+anchorForm.bf } })
-                setEditAnchor(false)
+                if (await save(current => ({ ...current, anchor: { date: asOfDate, weight: +anchorForm.weight, bf: +anchorForm.bf } }))) setEditAnchor(false)
               }}>Save Anchor</button>
               <button style={btn(false,true)} onClick={()=>setEditAnchor(false)}>Cancel</button>
             </div>

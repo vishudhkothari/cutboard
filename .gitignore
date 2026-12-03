@@ -2,8 +2,15 @@ node_modules
 dist
 .env
 .env.local
+.env.*.local
 .DS_Store
 artifacts/
 
 # Local archive of the replaced interface; previous commits preserve it too.
 rebuild/
+
+# Local design documents and generated review renders
+/_cutiq_render*/
+/_cutiq_audit_render/
+/_latest_cutiq_render/
+/_cut iq latest render/

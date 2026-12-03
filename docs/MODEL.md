@@ -1,6 +1,6 @@
 # CUTIQ model and evidence
 
-Updated 24 November 2026. Model version 8 uses one validated daily plan for energy, goal, phase, pace and projection across the interface. Saved values count without daily confirmation switches. Automatic calorie learning remains active; its optional explanation is under Target details in Today. Cut IQ's Calorie Strategy and Nutrition sufficiency cards are removed. Schedule, fasting modes, Active Cut, incline calorie credits and zigzag distribution are removed from the active calculation and interface. Historical records and old captured prescriptions remain intact.
+Updated 24 November 2026. Model version 8 uses one validated daily plan for energy, goal, phase, pace and projection across the interface. Saved values count without daily confirmation switches. Automatic calorie learning remains active; its optional explanation is under Target details in Today. Cut IQ's Calorie Strategy and Nutrition sufficiency cards are removed. Schedule, fasting modes, Active Cut, Zone 2 prescriptions, incline calorie credits and zigzag distribution are removed from the active calculation and interface. Historical records and old captured prescriptions remain intact.
 
 ## What is exact, and what is estimated
 
@@ -14,7 +14,7 @@ planned deficit = estimated expenditure - final food allowance
 
 The chosen coefficient is **40 kcal per 1,000 steps above the usual baseline**. A 2,000 kcal allowance becomes 2,200 after 5,000 extra steps. If baseline expenditure is 2,600, the plan is 2,800 minus 2,200: the same 600 kcal deficit. This coefficient is a product choice, not a measurement. The [2024 Compendium](https://pacompendium.com/walking/) and [walking-energy research](https://pubmed.ncbi.nlm.nih.gov/26679617/) describe variation with body mass, pace, grade and walking economy.
 
-A recorded step count is used as entered, including lower-than-usual counts and zero. No final-step switch is required. Today updates whenever the count changes, and the last saved count remains the day's total. Missing counts are unknown. Historical captured allowances still display as recorded. The food floor takes precedence; the displayed deficit always uses the final allowance. Gym is already part of usual activity and does not receive another credit. Removed incline and diet settings cannot alter the current plan.
+A recorded step count is used as entered, including lower-than-usual counts and zero. No final-step switch is required. Today follows the account's logging time zone. The day's target updates whenever the count changes, and the last saved count remains the day's total. Missing counts are unknown. Historical captured allowances still display as recorded. The food floor takes precedence; the displayed deficit always uses the final allowance. Gym is already part of usual activity and does not receive another credit. Removed incline and diet settings cannot alter the current plan.
 
 ## Baseline and bounded targets
 

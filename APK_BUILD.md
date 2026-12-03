@@ -19,7 +19,7 @@ PWABuilder reads your **live** site, so make sure the current code is on Vercel:
 git add . && git commit -m "redesign polish + PWA/APK prep" && git push
 ```
 
-Wait for Vercel to finish, then open your URL (e.g. `https://cutboard.vercel.app`)
+Wait for Vercel to finish, then open your URL (e.g. `https://cutboard-mu.vercel.app`)
 and confirm it looks right. Note that exact URL — you'll paste it into PWABuilder.
 
 ## 1. Generate the APK on PWABuilder (no local Android tooling needed)

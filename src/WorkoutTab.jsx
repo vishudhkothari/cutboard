@@ -2,7 +2,8 @@ import { useState, useEffect, useRef, useMemo } from 'react'
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts'
 import { C, F, card, btn, inp, LBL, TT, useIsMobile, buzz } from './lib/theme'
 import { Icon } from './lib/icons'
-import { useAccountStore } from './lib/AccountStore'
+import { daySpan } from './lib/calendar'
+import { validDate } from './lib/modelInputs'
 
 /* ═══════════════════════════════════════════════════════════════
    EXERCISE DATABASE
@@ -186,10 +187,9 @@ const fmtSec  = s  => `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`
 const fmtDur  = s  => { const m=Math.floor(s/60); const h=Math.floor(m/60); return h>0?`${h}h ${m%60}m`:`${m}m` }
 const calc1RM = (w,r) => r===1 ? +w : Math.round(+w*(1+(+r)/30)*10)/10
 // LOCAL date — toISOString() is UTC and stamps late-night workouts on yesterday (IST)
-const todayStr= () => { const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}` }
 const fmtDate = d  => new Date(d+'T12:00:00').toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'})
-const relDays = d => {
-  const days = Math.round((new Date(todayStr()+'T12:00:00') - new Date(d+'T12:00:00'))/86400000)
+const relDays = (d, asOfDate) => {
+  const days = daySpan(d, asOfDate)
   return days<=0 ? 'today' : days===1 ? 'yesterday' : `${days} days ago`
 }
 
@@ -373,7 +373,7 @@ function RoutineEditor({ routine, onSave, onCancel }) {
 /* ═══════════════════════════════════════════════════════════════
    ACTIVE WORKOUT
 ═══════════════════════════════════════════════════════════════ */
-function ActiveWorkout({ workout, workoutHistory, onFinish, onCancel }) {
+function ActiveWorkout({ workout, workoutHistory, asOfDate, visible, onFinish, onCancel }) {
   const _mobile = useIsMobile()
 
   const [exercises, setExercises] = useState(()=>
@@ -388,11 +388,19 @@ function ActiveWorkout({ workout, workoutHistory, onFinish, onCancel }) {
   const [picker,     setPicker]     = useState(false)
   const [notes,      setNotes]      = useState('')
   const [elapsed,    setElapsed]    = useState(0)
+  const [saving, setSaving] = useState(false)
+  const [id] = useState(genId)
   const startTime = useRef(new Date().toISOString())
   const startMs   = useRef(Date.now())
 
   // wall-clock elapsed — tick-counting intervals stall when the phone locks
-  useEffect(()=>{ const t=setInterval(()=>setElapsed(Math.floor((Date.now()-startMs.current)/1000)),1000); return()=>clearInterval(t) },[])
+  useEffect(() => {
+    if (!visible) return
+    const tick = () => setElapsed(Math.floor((Date.now() - startMs.current) / 1000))
+    tick()
+    const timer = setInterval(tick, 1000)
+    return () => clearInterval(timer)
+  }, [visible])
 
   // keyed on the exercise list so exercises added mid-workout get their history
   const exIdKey = exercises.map(e=>e.exerciseId).join(',')
@@ -431,13 +439,19 @@ function ActiveWorkout({ workout, workoutHistory, onFinish, onCancel }) {
   const volume    = calcVolume(exercises)
   const hasPR     = exercises.some(ex=>ex.sets.some(s=>s.isPR))
 
-  const finish = () => onFinish({
-    id:genId(), date:todayStr(), startTime:startTime.current,
-    endTime:new Date().toISOString(), duration:elapsed,
-    routineId:workout.routineId, routineName:workout.routineName||'Quick Workout',
-    notes,
-    exercises:exercises.map(ex=>({ exerciseId:ex.exerciseId, name:ex.name, cat:ex.cat, sets:ex.sets.filter(s=>s.done) }))
-  })
+  const finish = async () => {
+    if (saving) return
+    setSaving(true)
+    try {
+      await onFinish({
+        id, date: asOfDate, startTime: startTime.current,
+        endTime: new Date().toISOString(), duration: Math.floor((Date.now() - startMs.current) / 1000),
+        routineId: workout.routineId, routineName: workout.routineName || 'Quick Workout',
+        notes,
+        exercises: exercises.map(ex => ({ exerciseId: ex.exerciseId, name: ex.name, cat: ex.cat, sets: ex.sets.filter(set => set.done) })),
+      })
+    } finally { setSaving(false) }
+  }
 
   return (
     <div style={{ background:C.bg, minHeight:'100vh', paddingBottom:100 }}>
@@ -452,8 +466,8 @@ function ActiveWorkout({ workout, workoutHistory, onFinish, onCancel }) {
             </div>
           </div>
           <div style={{ display:'flex', gap:8 }}>
-            <button style={{ ...btn(false,true), color:C.red, fontSize:12 }} onClick={()=>{ if(confirm('Discard this workout?')) onCancel() }}>Discard</button>
-            <button style={{ ...btn(true,true), fontSize:12 }} onClick={finish}>Finish</button>
+            <button style={{ ...btn(false,true), color:C.red, fontSize:12 }} disabled={saving} onClick={()=>{ if(confirm('Discard this workout?')) onCancel() }}>Discard</button>
+            <button style={{ ...btn(true,true), fontSize:12 }} disabled={saving} onClick={finish}>{saving ? "Saving" : "Finish"}</button>
           </div>
         </div>
         <div style={{ height:3, background:C.border, borderRadius:2 }}>
@@ -683,29 +697,18 @@ function ProgressCharts({ history, onClose }) {
 /* ═══════════════════════════════════════════════════════════════
    MAIN WORKOUT TAB
 ═══════════════════════════════════════════════════════════════ */
-export default function WorkoutTab({ onHistoryChange }) {
-  const store=useAccountStore()
+export default function WorkoutTab({ history: rawHistory, routines: rawRoutines, asOfDate, visible, ready, error, onSaveHistory, onSaveRoutines }) {
   const mobile = useIsMobile()
-  const [routines,       setRoutines]       = useState([])
-  const [history,        setHistory]        = useState([])
-  const [activeWorkout,  setActiveWorkout]  = useState(null)
-  const [view,           setView]           = useState('home')
+  const history = useMemo(() => rawHistory.filter(workout => validDate(workout?.date) && Array.isArray(workout?.exercises))
+    .map(workout => ({ ...workout, exercises: workout.exercises.filter(exercise => exercise && Array.isArray(exercise.sets))
+      .map(exercise => ({ ...exercise, sets: exercise.sets.filter(set => set && typeof set === 'object') })) })), [rawHistory])
+  const routines = useMemo(() => rawRoutines.filter(routine => typeof routine?.name === 'string' && Array.isArray(routine?.exercises))
+    .map(routine => ({ ...routine, exercises: routine.exercises.filter(exercise => typeof exercise?.name === 'string') })), [rawRoutines])
+  const [activeWorkout, setActiveWorkout] = useState(null)
+  const [view, setView] = useState('home')
   const [editingRoutine, setEditingRoutine] = useState(null)
-  const [selectedLog,    setSelectedLog]    = useState(null)
-  const [showProgress,   setShowProgress]   = useState(false)
-  const [loaded,         setLoaded]         = useState(false)
-  const [loadError, setLoadError] = useState('')
-
-  useEffect(()=>{
-    Promise.all([store.get('routines'),store.get('workout_history')]).then(([r,h])=>{
-      setRoutines(r||[]); setHistory(h||[]); setLoaded(true)
-    }).catch(error=>setLoadError(error.message || 'Unable to load workouts.'))
-  },[store])
-
-  useEffect(()=>{ if (loaded) onHistoryChange?.(history) },[history,loaded,onHistoryChange])
-
-  const saveRoutines = async r => { if (!await store.set('routines',r)) { alert('Unable to save routines. Keep this screen open and retry.'); return false }; setRoutines(r); return true }
-  const saveHistory  = async h => { if (!await store.set('workout_history',h)) { alert('Unable to save your workout. Keep this screen open and retry.'); return false }; setHistory(h); return true }
+  const [selectedLog, setSelectedLog] = useState(null)
+  const [showProgress, setShowProgress] = useState(false)
 
   const startWorkout = r => setActiveWorkout({
     routineId:r.id, routineName:r.name,
@@ -713,23 +716,29 @@ export default function WorkoutTab({ onHistoryChange }) {
   })
 
   const finishWorkout = async log => {
-    const updated=[log,...history]
-    if (!await saveHistory(updated)) return
+    if (!await onSaveHistory(current => [log, ...current.filter(item => item?.id !== log.id)])) return
     buzz([20, 60, 30])
     setActiveWorkout(null)
   }
 
-  const deleteRoutine = async id => { if(!confirm('Delete this routine?')) return; await saveRoutines(routines.filter(r=>r.id!==id)) }
-  const deleteLog     = async id => { if(!confirm('Delete this workout?')) return; await saveHistory(history.filter(w=>w.id!==id)); setView('home') }
+  const deleteRoutine = id => { if (confirm('Delete this routine?')) onSaveRoutines(current => current.filter(item => item?.id !== id)) }
+  const deleteLog = async id => {
+    if (!confirm('Delete this workout?')) return
+    if (await onSaveHistory(current => current.filter(item => item?.id !== id))) setView('home')
+  }
 
-  if (loadError) return <div role="alert" style={{padding:24,color:C.red}}>{loadError}<button style={btn()} onClick={()=>location.reload()}>Retry loading</button></div>
-  if (!loaded) return (
-    <div style={{ display:'flex', alignItems:'center', justifyContent:'center', padding:'60px 0', color:C.accent, fontFamily:F.mono }}>Loading workouts…</div>
-  )
-  if (activeWorkout) return <ActiveWorkout workout={activeWorkout} workoutHistory={history} onFinish={finishWorkout} onCancel={()=>setActiveWorkout(null)} />
+  if (!ready) return <div role="status" style={{ textAlign: 'center', padding: '60px 0', color: C.textSub }}>
+    {error ? 'Workout data is unavailable.' : 'Loading workouts'}
+  </div>
+  if (activeWorkout) return <ActiveWorkout workout={activeWorkout} workoutHistory={history} asOfDate={asOfDate}
+    visible={visible} onFinish={finishWorkout} onCancel={()=>setActiveWorkout(null)} />
   if (view==='edit') return (
     <RoutineEditor routine={editingRoutine}
-      onSave={async r=>{ const upd=editingRoutine?routines.map(x=>x.id===r.id?r:x):[...routines,r]; if (!await saveRoutines(upd)) return; setView('home'); setEditingRoutine(null) }}
+      onSave={async r => {
+        const saved = await onSaveRoutines(current => editingRoutine
+          ? current.map(item => item?.id === r.id ? r : item) : [...current, r])
+        if (saved) { setView('home'); setEditingRoutine(null) }
+      }}
       onCancel={()=>{ setView('home'); setEditingRoutine(null) }} />
   )
   if (view==='detail'&&selectedLog) return (
@@ -786,7 +795,7 @@ export default function WorkoutTab({ onHistoryChange }) {
               <div style={{ minWidth:0 }}>
                 <div style={{ fontFamily:F.head, fontWeight:700, fontSize:16 }}>{r.name}</div>
                 <div style={{ fontSize:11.5, color:C.textSub, marginTop:3 }}>
-                  {r.exercises.length} exercise{r.exercises.length!==1?'s':''} · {lastDone?`last done ${relDays(lastDone.date)}`:'never done'}
+                  {r.exercises.length} exercise{r.exercises.length!==1?'s':''} · {lastDone?`last done ${relDays(lastDone.date, asOfDate)}`:'never done'}
                 </div>
               </div>
               <div style={{ display:'flex', alignItems:'center', gap:4, flexShrink:0 }}>

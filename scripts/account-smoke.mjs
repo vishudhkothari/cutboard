@@ -1,6 +1,6 @@
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
-import { today, shiftDay, getAdaptiveTDEE } from "../src/lib/planEngine.js";
+import { today, shiftDay, getPlanForDate } from "../src/lib/planEngine.js";
 
 // Two separate accounts through production auth/store code. Fixture RLS checks
 // every request against the JWT subject. All non-local network is intercepted.
@@ -164,16 +164,22 @@ try{
   await until(()=>rows.find(r=>r.user_id===b.id&&r.key===`log:${date}`).value.steps===11000,"B's steps were not persisted");
   for(const p of [first,loading]){await p.reload();await p.getByText("of 1770 kcal",{exact:true}).waitFor();await forbiddenA(p)}
   await nav(second,"Nutrition");
-  assert.match(await second.locator("body").innerText(),/1770/);
+  await second.getByText("1770",{exact:true}).waitFor();
   await forbiddenA(second);
   await nav(second,"Cut IQ");
-  await second.getByText("1770 kcal",{exact:true}).waitFor();
-  await second.getByText("+120 kcal",{exact:true}).waitFor();
-  const model=getAdaptiveTDEE(rows.find(r=>r.user_id===b.id&&r.key==="setup").value,rows.filter(r=>r.user_id===b.id&&r.key.startsWith("log:")).map(r=>r.value),date,rows.find(r=>r.user_id===b.id&&r.key==="cut_intel").value);
-  assert.equal(model.phase,"cut");
-  assert.equal(model.goalWeight,61);
+  await second.getByText("Last food review",{exact:false}).waitFor();
+  const model=getPlanForDate({
+    setup:rows.find(r=>r.user_id===b.id&&r.key==="setup").value,
+    logs:rows.filter(r=>r.user_id===b.id&&r.key.startsWith("log:")).map(r=>r.value),
+    date,
+    cutIntel:rows.find(r=>r.user_id===b.id&&r.key==="cut_intel").value,
+  });
+  assert.equal(model.eatTarget,1770);
+  assert.equal(model.energy.stepCredit,120);
+  assert.equal(model.energy.phase,"cut");
+  assert.equal(model.energy.goalWeight,61);
   assert.match(await second.locator("body").innerText(),/61 kg/);
-  console.log("PASS account B string-valued facts, stable 61 kg goal, ignored old maintenance flag, and Today/Nutrition/Cut IQ calorie agreement");
+  console.log("PASS account B string-valued facts, the same Today and Nutrition calorie target, and the shared goal in Cut IQ");
   await nav(second,"Workout");
   await second.getByText("B private routine",{exact:true}).waitFor();
   await forbiddenA(second);
@@ -197,13 +203,13 @@ try{
   assert.equal(rows.find(r=>r.user_id===b.id&&r.key==="setup").value.startWeight,68);
   assert.deepEqual(violations,[]);
   assert.deepEqual(errors,[]);
-  await second.getByRole("alert").filter({hasText:"Unsynced edits remain"}).waitFor();
+  await second.getByRole("heading",{name:"Unsynced edits remain on this device"}).waitFor();
   await second.getByRole("button",{name:`Restore draft for ${date}`,exact:true}).click();
   await second.getByText("of 2240 kcal",{exact:true}).waitFor();
   await until(()=>rows.find(r=>r.user_id===a.id&&r.key===`log:${date}`).value.steps===16000,"A's recovered edit was not saved");
   await second.reload();
   await second.getByText("of 2240 kcal",{exact:true}).waitFor();
-  assert.equal(await second.getByRole("alert").filter({hasText:"Unsynced edits remain"}).count(),0);
+  assert.equal(await second.getByRole("heading",{name:"Unsynced edits remain on this device"}).count(),0);
   console.log("PASS private routines/photos stay scoped, sign-out flushes B's edits, and A's interrupted edit survives account switching and can be recovered");
 }catch(error){
   for(let i=0;i<pages.length;i++)console.log(`PAGE ${i}: ${(await pages[i].locator("body").innerText()).slice(-2200)}`);

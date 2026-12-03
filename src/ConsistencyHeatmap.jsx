@@ -51,7 +51,6 @@ export default function ConsistencyHeatmap({ logs, setup, cutIntel, workoutHisto
     <div className="consistency-header">
       <div>
         <h2 id="consistency-title" style={{ fontFamily: F.head }}><Icon name="calendar" size={18} color={C.accent} />Consistency</h2>
-        <p>Small daily wins add up. Keep showing up.</p>
       </div>
       <label className="consistency-year">Year<select aria-label="Consistency year" value={year} onChange={event => setYear(+event.target.value)}>
         {Array.from({ length: currentYear - firstYear + 1 }, (_, index) => currentYear - index).map(value => <option key={value} value={value}>{value}</option>)}

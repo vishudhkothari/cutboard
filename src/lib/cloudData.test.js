@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createCloudData } from "./cloudData.js";
+import { shiftDay } from "./calendar.js";
 
 function fixture(initial = []) {
   const rows = structuredClone(initial);
@@ -131,11 +132,10 @@ test("cloud read failure rejects instead of returning an empty profile/history",
 
 test("history reads all pages beyond the API default thousand-row limit", async () => {
   const f = fixture(
-    Array.from({ length: 1005 }, (_, i) =>
-      row(`log:${String(i).padStart(4, "0")}`, {
-        date: String(i).padStart(4, "0"),
-      }),
-    ),
+    Array.from({ length: 1005 }, (_, i) => {
+      const date = shiftDay("2023-01-01", i);
+      return row(`log:${date}`, { date });
+    }),
   );
   const store = createCloudData(f.client);
   store.useUser("A");

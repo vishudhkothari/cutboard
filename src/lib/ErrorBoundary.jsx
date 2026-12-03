@@ -17,7 +17,7 @@ export class ErrorBoundary extends React.Component {
         <div style={{ maxWidth:380 }}>
           <div style={{ fontFamily:F.head, fontWeight:800, fontSize:22, marginBottom:10 }}>Something broke</div>
           <div style={{ fontSize:14, color:C.textSub, lineHeight:1.55, marginBottom:20 }}>
-            The app hit an unexpected error. Your data is safe — reloading usually fixes it.
+            This screen hit an unexpected error. Reload to try again.
           </div>
           <div style={{ fontFamily:F.mono, fontSize:11, color:C.textFaint, background:C.surface, border:`1px solid ${C.border}`,
             borderRadius:10, padding:'10px 12px', marginBottom:20, wordBreak:'break-word', textAlign:'left' }}>

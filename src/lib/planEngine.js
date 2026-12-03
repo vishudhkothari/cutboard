@@ -23,8 +23,10 @@ import {
   reviewFields,
   withinCalorieTarget,
 } from "./modelInputs.js";
+import { daySpan, shiftDay, today } from "./calendar.js";
 
 export { completeFood, hasSteps } from "./modelInputs.js";
+export { daySpan, shiftDay, today } from "./calendar.js";
 
 export const STEP_KCAL_PER_1000 = 40;
 export const ENERGY_DENSITY = 7700;
@@ -40,23 +42,28 @@ const multipliers = {
   active: 1.6,
   extra: 1.75,
 };
-export const today = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-};
-export const daySpan = (a, b) =>
-  Math.round(
-    (Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / 86400000,
-  );
-export const shiftDay = (s, n) =>
-  new Date(Date.parse(`${s}T12:00:00Z`) + n * 86400000)
-    .toISOString()
-    .slice(0, 10);
 const weekStart = (start, date) =>
   shiftDay(start, Math.floor(daySpan(start, date) / 7) * 7);
 const hasCalibrationLog = (log) =>
   completeFood(log) || hasSteps(log) || (log.weight != null && !reviewFields(log).includes("weight"));
 const hasFoodAndSteps = (log) => completeFood(log) && hasSteps(log);
+function dateIndex(rows, date, after = false) {
+  let start = 0, end = rows.length;
+  while (start < end) {
+    const middle = Math.floor((start + end) / 2);
+    if (rows[middle].date < date || (after && rows[middle].date === date)) start = middle + 1;
+    else end = middle;
+  }
+  return start;
+}
+
+const dateRange = (rows, first, last) => rows.slice(dateIndex(rows, first), dateIndex(rows, last, true));
+
+function cached(cache, key, compute) {
+  if (!cache) return compute();
+  if (!cache.has(key)) cache.set(key, compute());
+  return cache.get(key);
+}
 export const stepCalories = (count) =>
   Math.round(((finite(count) ? +count : 0) * STEP_KCAL_PER_1000) / 1000);
 
@@ -88,14 +95,7 @@ function referenceAt(setup, logs, date) {
     review = shiftDay(review, -7)
   ) {
     const from = shiftDay(review, -6);
-    const values = logs
-      .filter(
-        (l) =>
-          l.date >= from &&
-          l.date <= review &&
-          finite(l.weight),
-      )
-      .map((l) => l.weight);
+    const values = dateRange(logs, from, review).filter(l => finite(l.weight)).map(l => l.weight);
     if (values.length >= 3) return { date: review, weight: median(values) };
   }
   return { date: setup.startDate, weight: setup.startWeight };
@@ -115,14 +115,14 @@ function goalReachedDate(logs, goalWeight, startDate) {
       values.length >= 3 &&
       values.filter((w) => +w.weight <= goalWeight).length >
         values.length / 2 &&
-      values.reduce((s, w) => s + +w.weight, 0) / values.length <= goalWeight
+      values.reduce((difference, w) => difference + (Number(w.weight) - goalWeight), 0) <= 1e-9
     )
       return log.date;
   }
   return null;
 }
 
-function calibrate(setup, records, evidence, asOfDate, maintenanceSince, formulaFor) {
+function calibrate(setup, records, evidence, asOfDate, maintenanceSince, formulaFor, windowCache, outliers) {
   const start = setup.startDate;
   const learningStart = setup.calibrationSince > start ? setup.calibrationSince : start;
   const logged = records.filter(l => l.date >= start && hasCalibrationLog(l));
@@ -135,13 +135,16 @@ function calibrate(setup, records, evidence, asOfDate, maintenanceSince, formula
   const analyze = date => {
     const from = shiftDay(date, -27);
     const afterTransition = resume && date >= resume ? shiftDay(maintenanceSince, 14) : learningStart;
-    const recent = learningEvidence.filter(l => l.date >= from && l.date >= afterTransition && l.date <= date);
-    return analyzeTDEE(recent, {
+    const first = from > afterTransition ? from : afterTransition;
+    // The underlying facts are fixed for this replay. Only the start of the
+    // window and the weights excluded as outliers can vary between as-of dates.
+    const key = windowCache && [first, date, ...outliers.filter(day => day >= first && day <= date)].join('|');
+    return cached(windowCache, key, () => analyzeTDEE(dateRange(learningEvidence, first, date), {
       windowDays: 28,
       asOfDate: date,
       fatFraction: (ENERGY_DENSITY - 1800) / (9400 - 1800),
       activityForLog: l => movementCredit(setup, l).total,
-    });
+    }));
   };
   const plausible = (estimate, formula) => estimate && estimate.tdee >= formula * .65 && estimate.tdee <= formula * 1.5;
   const history = new Map();
@@ -161,7 +164,7 @@ function calibrate(setup, records, evidence, asOfDate, maintenanceSince, formula
   let todayAnalysis;
   for (const date of [...dates].sort()) {
     if (onHold(date)) continue;
-    if (lastReview && (weekStart(start, date) !== date || daySpan(lastReview, date) < 7)) continue;
+    if (lastReview && (daySpan(start, date) % 7 !== 0 || daySpan(lastReview, date) < 7)) continue;
     const analysis = analyze(date);
     if (date === asOfDate) todayAnalysis = analysis;
     const candidate = analysis.estimate;
@@ -228,7 +231,7 @@ function invalidEnergy(profile, inputIssues) {
 }
 function weeklyLoss(logs, asOfDate, start) {
   const from = shiftDay(asOfDate, -13), middle = shiftDay(asOfDate, -6);
-  const weighed = logs.filter(l => l.date >= from && l.date >= start && l.date <= asOfDate && finite(l.weight));
+  const weighed = dateRange(logs, from > start ? from : start, asOfDate).filter(l => finite(l.weight));
   const recent = weighed.filter((l) => l.date >= middle);
   const previous = weighed.filter(
     (l) => l.date < middle,
@@ -260,8 +263,8 @@ function foodEvidence(logs, date, setup, floor, baselineOn) {
   const middle = shiftDay(date, -7), first = shiftDay(date, -14);
   const counts = [0, 0], matchedSteps = [0, 0];
   let calories = 0, allowance = 0;
-  for (const l of logs) {
-    if (l.date < first || l.date >= date || !completeFood(l)) continue;
+  for (const l of dateRange(logs, first, shiftDay(date, -1))) {
+    if (!completeFood(l)) continue;
     const snapshot = l.planSnapshot;
     const issued = snapshot?.source !== "reconstructed" ? numeric(snapshot?.eatTarget) : null;
     const target = issued ?? Math.max(floor, baselineOn(l.date) + movementCredit(setup, l).total);
@@ -310,10 +313,10 @@ function decideFood({ date, target, lastChange, base, floor, capacity, weight, p
     lastChange:next !== target ? date : lastChange };
 }
 
-function weeklyFoodPlan({ setup, logs, asOfDate, reviewDate, floor, formulaFor, calibrationHistory, reports, workouts }) {
+function weeklyFoodPlan({ setup, logs, asOfDate, reviewDate, floor, formulaFor, referenceFor, calibrationHistory, reports, workouts, decisionCache, outliers }) {
   const start = [setup.startDate, setup.goalChangedAt, setup.calibrationSince, setup.foodPlanSince]
     .filter(d => validDate(d) && d <= asOfDate).sort().at(-1) || setup.startDate;
-  const startWeight = start === setup.startDate ? setup.startWeight : referenceAt(setup, logs, start).weight;
+  const startWeight = start === setup.startDate ? setup.startWeight : referenceFor(start).weight;
   const goalDate = shiftDay(setup.startDate, setup.cutLength);
   const remaining = daySpan(start, goalDate);
   const request = remaining > 0 ? Math.max(0, startWeight - setup.goalWeight) * ENERGY_DENSITY / remaining
@@ -333,13 +336,13 @@ function weeklyFoodPlan({ setup, logs, asOfDate, reviewDate, floor, formulaFor, 
   // a sequence of changes, and the last issued allowance carries forward.
   const dates = new Set([reviewDate]);
   const captures = new Map();
-  for (const l of logs) {
+  for (const l of manual ? [] : logs) {
     if (l.date < start) continue;
     const week = weekStart(setup.startDate, l.date);
     dates.add(week);
     dates.add(shiftDay(week, 7));
     const s = l.planSnapshot;
-    if (!manual && l.date < asOfDate && s && s.source !== "reconstructed" && s.phase === "cut" &&
+    if (l.date < asOfDate && s && s.source !== "reconstructed" && s.phase === "cut" &&
         !s.isManual && numeric(s.target) > 0) {
       captures.set(week, { log:l, snapshot:s });
     }
@@ -353,14 +356,21 @@ function weeklyFoodPlan({ setup, logs, asOfDate, reviewDate, floor, formulaFor, 
     }
     if (date < start && shiftDay(date, 7) <= start) continue;
     if (date > start) {
-      const weight = referenceAt(setup, logs, date).weight;
+      const weight = referenceFor(date).weight;
       const base = Math.round(formulaFor(date) + correction);
       const capacity = deficitCapacity(base, weight, floor);
-      decision = decideFood({ date, target:decision.target, lastChange:decision.lastChange, base, floor, capacity, weight,
+      const calibrated = calibrationHistory.has(date);
+      // A weekly decision can be replayed for several displayed dates. Its
+      // evidence ends on the review date and its issued food inputs cover two weeks.
+      const key = decisionCache && [date, start, base, weight, request, decision.target, decision.lastChange, calibrated,
+        baselineOn(shiftDay(date, -14)), baselineOn(shiftDay(date, -7)),
+        ...outliers.filter(day => day >= shiftDay(date, -33) && day <= date),
+      ].join('|');
+      decision = cached(decisionCache, key, () => decideFood({ date, target:decision.target, lastChange:decision.lastChange, base, floor, capacity, weight,
         plannedRate:Math.min(request, capacity) * 7 / ENERGY_DENSITY,
         loss:weeklyLoss(logs, date, start), priorLoss:weeklyLoss(logs, shiftDay(date, -7), start),
         food:foodEvidence(logs, date, setup, floor, baselineOn), risk:strengthAt(reports, workouts, logs, date),
-        calibrated:calibrationHistory.has(date), manual });
+        calibrated, manual }));
     }
     const captured = captures.get(date);
     if (captured) {
@@ -398,8 +408,6 @@ function reviewFor(energy, logs, asOfDate) {
     goalWeight: energy.goalWeight,
     kgToGo: roundRate(gap),
     goalTooAggressive: energy.goalTooAggressive,
-    recommendedSteps: energy.stepGoal,
-    cardioRx: null,
   };
   let status, headline, actions;
   if (energy.phase === "maintenance") {
@@ -493,10 +501,6 @@ function reviewFor(energy, logs, asOfDate) {
       dateSlow: shiftDay(asOfDate, Math.ceil((weeks / 0.75) * 7)),
     };
   }
-  if (energy.foodReview && canMeasure) {
-    const decision = energy.foodReview;
-    actions = [decision.reason, `Next food review on ${shiftDay(energy.reviewDate, 7)}.`];
-  }
   const deadlineStatus = energy.phase !== "cut" ? null
     : !daysLeft ? "passed"
     : !canMeasure ? "learning"
@@ -515,18 +519,21 @@ export function getAdaptiveTDEE(
   cutIntel = null,
   workoutHistory = [],
 ) {
-  const checked = normalizeProfile(rawSetup);
+  return adaptiveAt(normalizeProfile(rawSetup), rawLogs, asOfDate, cutIntel, workoutHistory);
+}
+
+function adaptiveAt(profile, rawLogs, asOfDate, cutIntel, workoutHistory, replay) {
+  const checked = { value: profile.value, errors: [...profile.errors] };
   if (!validDate(asOfDate))
     checked.errors.push("The requested date is invalid.");
   if (checked.errors.length)
     return invalidEnergy(checked.value, checked.errors);
-  const setup = checked.value;
+  const setup = { ...checked.value };
   if (setup.goalChangedAt > asOfDate) setup.goalChangedAt = null;
   if (setup.calibrationSince > asOfDate) setup.calibrationSince = null;
-  const normalized = normalizeLogs(rawLogs, {
-    startDate: asOfDate < setup.startDate ? asOfDate : setup.startDate,
-    endDate: asOfDate,
-  });
+  const from = asOfDate < setup.startDate ? asOfDate : setup.startDate;
+  const normalized = replay ? { value: dateRange(replay.normalized.value, from, asOfDate), errors: replay.normalized.errors }
+    : normalizeLogs(rawLogs, { startDate: from, endDate: asOfDate });
   const undisputed = normalized.value.map(l => {
     if(!l.recordNeedsReview)return l;
     const fields=new Set(reviewFields(l));
@@ -544,7 +551,9 @@ export function getAdaptiveTDEE(
   const startDate = setup.startDate;
   const elapsed = Math.max(0, daySpan(startDate, asOfDate));
   const reviewDate = shiftDay(startDate, Math.floor(elapsed / 7) * 7);
-  const reference = referenceAt(setup, scoped, reviewDate);
+  const references = new Map();
+  const referenceFor = date => cached(references, date, () => referenceAt(setup, scoped, date));
+  const reference = referenceFor(reviewDate);
   const curW = reference.weight;
   const bmr = Math.round(restingEnergy(setup, curW));
   const multiplier = multipliers[setup.activity];
@@ -552,7 +561,7 @@ export function getAdaptiveTDEE(
   const formulaFor = (date) =>
     Math.round(
       Math.round(
-        restingEnergy(setup, referenceAt(setup, scoped, date).weight),
+        restingEnergy(setup, referenceFor(date).weight),
       ) * multiplier + baselineMovement,
     );
   const formulaTDEE = Math.round(bmr * multiplier + baselineMovement);
@@ -574,7 +583,7 @@ export function getAdaptiveTDEE(
   const goalDate = shiftDay(startDate, setup.cutLength);
   const deadlineMissed = phase === "cut" && asOfDate >= goalDate;
   const { history:calibrationHistory, correction, estimate, calibration } =
-    calibrate(setup, undisputed, scoped, asOfDate, maintenanceSince, formulaFor);
+    calibrate(setup, undisputed, scoped, asOfDate, maintenanceSince, formulaFor, replay?.calibration, evidence.outliers);
   const base = Math.round(formulaTDEE + correction);
   if (!Number.isFinite(base) || base <= stepCalories(setup.stepGoal))
     return invalidEnergy(setup,["The usual-step and activity assumptions cannot support a coherent energy estimate. Review the usual steps and activity level in this profile."]);
@@ -595,7 +604,7 @@ export function getAdaptiveTDEE(
     r.recordedAt >= startDate && r.recordedAt <= asOfDate);
   const workouts = (Array.isArray(workoutHistory) ? workoutHistory : []).filter(w => validDate(w?.date) && w.date >= startDate && w.date <= asOfDate);
   let foodReview = phase === "cut" ? weeklyFoodPlan({ setup, logs:scoped, asOfDate, reviewDate, floor,
-    formulaFor, calibrationHistory, reports, workouts }) : null;
+    formulaFor, referenceFor, calibrationHistory, reports, workouts, decisionCache: replay?.food, outliers: evidence.outliers }) : null;
   const minimum = Math.max(floor, Math.round(base - capacity));
   if (foodReview && !isManual && foodReview.target < minimum) {
     foodReview = { ...foodReview, previousTarget:foodReview.target, target:minimum, suggestedTarget:minimum,
@@ -686,6 +695,7 @@ export function getAdaptiveTDEE(
 
 export function getPlanForDate({
   date,
+  asOfDate = today(),
   log,
   setup,
   logs,
@@ -693,6 +703,7 @@ export function getPlanForDate({
   ignoreSnapshot = false,
   workoutHistory = [],
 }) {
+  if (log?.date && log.date !== date) log = null;
   log ??= Array.isArray(logs) ? logs.find(l => l.date === date) : null;
   const scoped = [
     ...(Array.isArray(logs) ? logs : []).filter((l) => l.date !== date),
@@ -718,7 +729,7 @@ export function getPlanForDate({
   const snapshot = log?.planSnapshot;
   if (
     !ignoreSnapshot &&
-    date < today() &&
+    date < asOfDate &&
     snapshot?.source !== "reconstructed" &&
     finite(snapshot?.eatTarget) && +snapshot.eatTarget >= 0
   ) {
@@ -758,14 +769,15 @@ export function createTargetResolver({ setup, logs = [], cutIntel, workoutHistor
   const byDate = new Map(logs.map(l => [l.date, l]));
   const cache = new Map(), weekly = new Map();
   const usualGoal = getDynamicStepGoal(setup, [], cutIntel?.stepGoal).goal;
-  const { value:profile, errors } = normalizeProfile(setup);
-  let history;
+  const checked = normalizeProfile(setup);
+  const { value:profile, errors } = checked;
+  let replay;
   function reconstructed(date, log) {
     if (date === asOfDate && currentPlan) return currentPlan.eatTarget;
     if (errors.length) return null;
-    history ??= normalizeLogs(logs, { startDate:profile.startDate, endDate:asOfDate }).value;
+    replay ??= { normalized: normalizeLogs(logs, { endDate:asOfDate }), calibration: new Map(), food: new Map() };
     const week = weekStart(profile.startDate, date);
-    const rows = history.filter(l => l.date <= date);
+    const rows = dateRange(replay.normalized.value, profile.startDate, date);
     const weights = weightEvidence(rows.filter(l => !reviewFields(l).includes('weight')));
     const epoch = profile.goalChangedAt && profile.goalChangedAt <= date ? profile.goalChangedAt : profile.startDate;
     const since = goalReachedDate(weights.accepted.filter(l => l.date >= epoch), profile.goalWeight, profile.startDate);
@@ -782,7 +794,7 @@ export function createTargetResolver({ setup, logs = [], cutIntel, workoutHistor
       profile.foodPlanSince <= date && profile.foodPlanSince, canLearn, lastIssued?.date, ...weights.outliers].join('|');
     let state = weekly.get(key);
     if (!weekly.has(key)) {
-      const energy = getAdaptiveTDEE(setup, logs, date, cutIntel, workoutHistory);
+      const energy = adaptiveAt(checked, null, date, cutIntel, workoutHistory, replay);
       state = energy.valid ? { target:energy.target, floor:energy.floor } : null;
       const lastReview = energy.calibration.lastAcceptedReview;
       if (!canLearn || (lastReview && lastReview <= week)) weekly.set(key, state);

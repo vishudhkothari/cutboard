@@ -1,34 +1,18 @@
-/* ═══════════════════════════════════════════════════════════════
-   CUT INTELLIGENCE ENGINE
-   Pure functions — no React, no side effects. Unit-testable.
-
-   Pipeline:
-   1. trendWeight()      — EWMA smoothing of noisy daily weigh-ins
-   2. estimateTDEE()     — rolling regression of intake vs trend change
-   3. fatLossModel()     — splits lost mass into fat/lean via strength signal
-   4. projectGoal()      — completion date + confidence band
-   5. paceController()   — weekly recalibration: steps → cardio → calories
-═══════════════════════════════════════════════════════════════ */
+import { completeFood, hasSteps, validDate } from './modelInputs.js'
+import { daySpan as _daySpan, shiftDay as _shiftDate } from './calendar.js'
 
 const MIN_CALS    = 1200          // product guardrail, not a universal physiological floor
 const SAFE_RATE   = 0.0075        // conservative product ceiling (%BW/week)
 const IDEAL_RATE  = 0.0050        // moderate planning rate (%BW/week)
-const NOISE_GAINING_RATE_KG = 0.05 // absolute scale-noise threshold, not a capacity threshold
-const NOISE_STALLED_RATE_KG = 0.05 // absolute scale-noise threshold, not a capacity threshold
 const REFEED_FLAT_RATE_KG = 0.15   // absolute plateau band; water noise is not proportional to body size
 const PROTEIN_CONFIG = Object.freeze({ factor: 2.0, min: 110, max: 220 })
 const EWMA_CONFIG = Object.freeze({ defaultAlpha: 0.10, acceleratedAlpha: 0.22, deviationThreshold: 1.25, consecutiveDays: 3, minResidualSamples: 5 })
 const ENERGY_DENSITY_CONFIG = Object.freeze({ fat: 9400, lean: 1800, defaultFatFraction: 0.85 })
 const DEFAULT_MAX_STEP_BUDGET = 14000
-const MOVEMENT_HOLD_DAYS = 7
-const CALORIE_HOLD_DAYS = 7
-const LEANNESS_CONFIG = Object.freeze({ referenceHighBF: 25, minimumMultiplier: 0.75 })
 // How many days of data before Cut IQ starts JUDGING (projection, pace,
 // live TDEE). Shorter = faster feedback but noisier (water/glycogen).
 // Single source so every Cut IQ surface stays in sync.
 export const LEARN_DAYS = 14
-
-import { completeFood, hasSteps, validDate } from './modelInputs.js'
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value))
 
@@ -49,54 +33,6 @@ export function compositeEnergyDensity(fatFraction = ENERGY_DENSITY_CONFIG.defau
   // Weighting those densities by the modeled fat fraction replaces the old fixed 7,700 assumption.
   return f * ENERGY_DENSITY_CONFIG.fat + (1 - f) * ENERGY_DENSITY_CONFIG.lean
 }
-
-export function tdeeConfidence({ coverage = 0, trendSpanDays = 0, dataPoints = 0 } = {}) {
-  const coverageScore = clamp((coverage - 0.60) / 0.40, 0, 1)
-  const spanScore = clamp((trendSpanDays - LEARN_DAYS) / 35, 0, 1)
-  const pointScore = clamp((dataPoints - 5) / 13, 0, 1)
-  // Confidence starts cautiously after the learning gate and rises only when
-  // both intake coverage and trend history support the measured estimate.
-  return clamp(0.10 + 0.45 * coverageScore + 0.30 * spanScore + 0.15 * pointScore, 0.10, 0.90)
-}
-
-export function leannessRateMultiplier(currentBF, goalBF, {
-  referenceHighBF = LEANNESS_CONFIG.referenceHighBF,
-  minimumMultiplier = LEANNESS_CONFIG.minimumMultiplier,
-} = {}) {
-  const current = Number(currentBF)
-  const goal = Number(goalBF)
-  if (currentBF == null || goalBF == null || !Number.isFinite(current) || !Number.isFinite(goal)) return 1
-  if (current <= goal) return minimumMultiplier
-  const span = Math.max(0.01, referenceHighBF - goal)
-  const proximity = clamp((referenceHighBF - current) / span, 0, 1)
-  return 1 - proximity * (1 - minimumMultiplier)
-}
-
-export function stepCeiling({ baselineStepAvg, userMaxStepBudget = DEFAULT_MAX_STEP_BUDGET } = {}) {
-  const baseline = Math.max(0, Number(baselineStepAvg) || 0)
-  const maxBudget = Math.max(0, Number(userMaxStepBudget) || DEFAULT_MAX_STEP_BUDGET)
-  return Math.floor(Math.min(maxBudget, baseline + 4000) / 100) * 100
-}
-
-export function normalizeStepTarget(value, fallback = 10000) {
-  const raw = Number(value)
-  const safe = Number.isFinite(raw) && raw > 0 ? raw : fallback
-  return Math.max(1000, Math.round(safe / 100) * 100)
-}
-
-export function isAdjustmentEligible(lastChangedAt, asOfDate, holdDays) {
-  if (!lastChangedAt) return true
-  const elapsed = _daySpan(lastChangedAt, asOfDate)
-  return elapsed >= holdDays
-}
-
-/* local-date string helpers — all log keys are LOCAL 'YYYY-MM-DD' strings,
-   so date math must stay in local time (toISOString would shift the day
-   for anyone east of UTC) */
-const _pad      = n => String(n).padStart(2, '0')
-const _dateStr  = d => `${d.getFullYear()}-${_pad(d.getMonth() + 1)}-${_pad(d.getDate())}`
-const _shiftDate = (s, n) => { const d = new Date(s + 'T12:00:00'); d.setDate(d.getDate() + n); return _dateStr(d) }
-const _daySpan  = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 86400000)
 
 /* ───────────────────────────────────────────────────────────────
    1. TREND WEIGHT  (adaptive Exponentially Weighted Moving Average)
@@ -289,13 +225,14 @@ export function objectiveE1rmTrend(workouts = [], asOfDate = null, weighIns = []
   for (const workout of dated) {
     const window = workout.date >= recentStart ? 'current' : workout.date >= priorStart ? 'baseline' : null
     if (!window) continue
-    for (const exercise of workout.exercises || []) {
-      if (!PRIMARY_COMPOUNDS.has(exercise.exerciseId)) continue
+    for (const exercise of Array.isArray(workout.exercises) ? workout.exercises : []) {
+      if (!PRIMARY_COMPOUNDS.has(exercise?.exerciseId)) continue
       const pullUp = exercise.exerciseId === 'pull_up'
       const bodyWeight = pullUp ? weighIns.filter(l => l.date <= workout.date && l.date >= _shiftDate(workout.date,-6) && +l.weight >= 35 && +l.weight <= 350).at(-1)?.weight : 0
       if (pullUp && !bodyWeight) continue
       const best = new Map()
-      for (const s of exercise.sets || []) {
+      for (const s of Array.isArray(exercise.sets) ? exercise.sets : []) {
+        if (!s) continue
         const reps = +s.reps, load = Number(s.weight || 0) + Number(bodyWeight)
         if (s.done === false || load <= 0 || !Number.isFinite(load) || !Number.isInteger(reps) || reps < 1 || reps > 12) continue
         const key = [exercise.exerciseId, reps, s.rir ?? ''].join(':')
@@ -361,399 +298,14 @@ export function inferBodyComp({ logs, anchor, strengthSignal, startDate }) {
   }
 }
 
-/* ───────────────────────────────────────────────────────────────
-   4. GOAL PROJECTION  (with confidence band)
-   Projects when goal BF% is reached at current trend rate.
-   Band derived from variance of recent weekly rates.
-─────────────────────────────────────────────────────────────── */
-export function projectGoal({ logs, currentBF, goalBF, currentWeight, leanMass, targetWeight = null }) {
-  const trend = trendWeight(logs)
-  // Need ~LEARN_DAYS of trend (and a few points) before projecting. Shorter
-  // windows are water-contaminated and noisier — the trade-off for earlier
-  // feedback. Counting entries alone let sparse logs through too early.
-  const trendSpan = trend.length > 1
-    ? _daySpan(trend[0].date, trend[trend.length - 1].date) + 1 : 0
-  if (trend.length < 4 || trendSpan < LEARN_DAYS || (!(+targetWeight > 0) && (currentBF == null || !Number.isFinite(+currentBF)))) return { early: true }
-
-  // weekly rates between trend points ~RATE_MIN+ REAL days apart (array
-  // indices are not days — a missed weigh-in must not inflate the rate).
-  // The minimum delta scales with the window so a 7-day gate can still form
-  // a rate, but never below ~4 days (too noisy to annualise).
-  const RATE_MIN = Math.max(4, Math.min(7, LEARN_DAYS - 2))
-  const rates = []
-  for (let i = 1; i < trend.length; i++) {
-    for (let j = i - 1; j >= 0; j--) {
-      const span = _daySpan(trend[j].date, trend[i].date)
-      if (span >= RATE_MIN) {
-        if (span <= RATE_MIN + 5) rates.push({
-          date: trend[i].date,
-          rate: (trend[i].trend - trend[j].trend) / span * 7,   // kg/week
-        })
-        break
-      }
-    }
-  }
-  if (!rates.length) return null
-
-  // rates from the trailing ~4 weeks
-  const recentCut = _shiftDate(trend[trend.length - 1].date, -27)
-  const recentArr = rates.filter(r => r.date >= recentCut).map(r => r.rate)
-  const recent = recentArr.length ? recentArr : rates.slice(-4).map(r => r.rate)
-  const meanRate = recent.reduce((s, x) => s + x, 0) / recent.length   // kg/week (neg)
-  const variance = recent.reduce((s, x) => s + (x - meanRate) ** 2, 0) / recent.length
-  const sd = Math.sqrt(variance)
-
-  // goal weight at goal BF, holding current lean mass
-  const goalWeight = +targetWeight > 0 ? +targetWeight : leanMass / (1 - goalBF / 100)
-  const kgToGo     = currentWeight - goalWeight
-  if (kgToGo <= 0) return { reached: true }
-  if (meanRate >= -NOISE_STALLED_RATE_KG) return { stalled: true, meanRateKg: Math.round(meanRate * 100) / 100 }
-
-  // meanRate is negative: −sd is the FASTER edge, +sd the SLOWER edge.
-  // If the slow edge is ~stalled the date is unbounded — cap at 2× mid.
-  const fastEdge  = meanRate - sd
-  const slowEdge  = meanRate + sd
-  const weeksMid  = kgToGo / Math.abs(meanRate)
-  const weeksFast = kgToGo / Math.abs(fastEdge)
-  const weeksSlow = slowEdge <= -0.05
-    ? Math.min(kgToGo / Math.abs(slowEdge), weeksMid * 2)
-    : weeksMid * 2
-
-  const addDays = w => { const d = new Date(); d.setDate(d.getDate() + Math.round(w * 7)); return d }
-  return {
-    stalled: false,
-    kgToGo: Math.round(kgToGo * 10) / 10,
-    goalWeight: Math.round(goalWeight * 10) / 10,
-    meanRateKg: Math.round(meanRate * 100) / 100,
-    weeksMid: Math.round(weeksMid * 10) / 10,
-    dateMid:  addDays(weeksMid),
-    dateFast: addDays(Math.min(weeksFast, weeksMid)),
-    dateSlow: addDays(Math.max(weeksSlow, weeksMid)),
-  }
-}
-
-/* ───────────────────────────────────────────────────────────────
-   5. PACE CONTROLLER  (goal-driven, adaptive, muscle-sparing)
-   Back-calculates required rate from goal + days left, compares to
-   actual trend rate, and prescribes the next lever:
-   steps → Zone 2 cardio → calories (in that order).
-─────────────────────────────────────────────────────────────── */
-export function paceController({
-  currentWeight, currentBF, goalBF, leanMass, targetWeight = null,
-  daysLeft, actualWeeklyRateKg, currentSteps = 10000,
-  baselineSteps = 10000,
-  baselineStepAvg = baselineSteps,
-  userMaxStepBudget = DEFAULT_MAX_STEP_BUDGET,
-  currentCardioMin = 0, strengthSignal,
-  muscleRisk = null,
-  dataDays = 0,           // # of logged days with usable data
-  hasRate = false,        // whether actualWeeklyRateKg is a real measurement (not a 0 placeholder)
-  recentAvgSteps = null,
-  recentStepDays = 0,
-  zone2CompletedSessions = 0,
-  requiredZone2Sessions = 0,
-  stepAdjustmentEligible = true,
-  calorieAdjustmentEligible = true,
-  calorieCooldownDays = CALORIE_HOLD_DAYS,
-}) {
-  const goalWeight   = +targetWeight > 0 ? +targetWeight : leanMass / (1 - goalBF / 100)
-  const kgToGo       = currentWeight - goalWeight
-  const weeksLeft    = Math.max(1, daysLeft / 7)
-  const requiredRate = kgToGo / weeksLeft                       // kg/week needed
-  const requiredPct  = requiredRate / currentWeight             // %BW/week needed
-  // actualWeeklyRateKg is NEGATIVE when losing. Flip so positive = losing;
-  // a NEGATIVE lossRate means the trend is going UP (never abs() this away —
-  // weight regain is the most important signal a cut coach can catch).
-  const lossRate     = -(actualWeeklyRateKg || 0)
-  const actualRate   = Math.max(0, lossRate)                    // kg/week actual loss
-
-  const rateMultiplier = leannessRateMultiplier(currentBF, goalBF)
-  const safeRateKg  = currentWeight * SAFE_RATE * rateMultiplier
-  const idealRateKg = currentWeight * IDEAL_RATE * rateMultiplier
-
-  // ── COLD START: don't recommend anything until we've actually learned ──
-  // Needs ~LEARN_DAYS logged days AND a real measured rate before judging
-  // pace — early trend weight is dominated by glycogen/water, so judging
-  // "stalled" before then is unreliable (shorter window = faster but noisier).
-  if (!hasRate || dataDays < LEARN_DAYS) {
-    const daysToGo = Math.max(0, LEARN_DAYS - dataDays)
-    return {
-      status: 'learning',
-      headline: dataDays === 0 ? 'Just getting started' : `Learning your body — ${daysToGo} more day${daysToGo === 1 ? '' : 's'} of data`,
-      actions: [
-        'Log your weight daily and your meals — that\'s all for now.',
-        'I won\'t judge your pace until I\'ve learned your real loss rate (about two weeks).',
-        'Early weight swings are mostly water and glycogen, so trust them less at first.',
-      ],
-      cardioRx: null,
-      recommendedSteps: currentSteps,
-      requiredRateKg: Math.round(requiredRate * 100) / 100,
-      requiredPct: Math.round(requiredPct * 1000) / 10,
-      actualRateKg: hasRate ? Math.round(lossRate * 100) / 100 : null,
-      safeRateKg: Math.round(safeRateKg * 100) / 100,
-      idealRateKg: Math.round(idealRateKg * 100) / 100,
-      goalTooAggressive: daysLeft > 0 && requiredPct > SAFE_RATE * rateMultiplier,
-      goalWeight: Math.round(goalWeight * 10) / 10,
-      kgToGo: Math.round(kgToGo * 10) / 10,
-      learning: true,
-    }
-  }
-
-  const stats = {
-    requiredRateKg: Math.round(requiredRate * 100) / 100,
-    requiredPct: Math.round(requiredPct * 1000) / 10,
-    actualRateKg: Math.round(lossRate * 100) / 100,
-    safeRateKg: Math.round(safeRateKg * 100) / 100,
-    idealRateKg: Math.round(idealRateKg * 100) / 100,
-    goalWeight: Math.round(goalWeight * 10) / 10,
-    kgToGo: Math.round(kgToGo * 10) / 10,
-  }
-
-  // ── GOAL REACHED: no levers to pull, shift to maintenance ──
-  if (kgToGo <= 0) {
-    return {
-      status: 'reached',
-      headline: 'Goal weight reached — shift to maintenance',
-      actions: [
-        'You\'re at (or past) your goal weight. The cut is done.',
-        'The plan returns to estimated maintenance once the goal is confirmed. Keep logging through the initial water-weight change.',
-        `Keep protein at ${proteinTargetForWeight(currentWeight)}g and keep lifting — that locks the result in.`,
-      ],
-      cardioRx: null,
-      recommendedSteps: baselineSteps,
-      goalTooAggressive: false,
-      ...stats,
-    }
-  }
-
-  // ── CLASSIFY against the HEALTHY rate band, not the aggressive goal ──
-  // A cut is "working" if you're losing at a sustainable, muscle-sparing
-  // rate (roughly ideal..safe). Whether that pace also hits an aggressive
-  // calendar goal is a SEPARATE question (goalTooAggressive note below).
-  // (Past the 60-day window daysLeft pins at 1 and requiredPct explodes —
-  // suppress the aggressive-goal note when under a week remains.)
-  const goalTooAggressive = daysLeft > 0 && requiredPct > SAFE_RATE * rateMultiplier
-  const losingMuscle = muscleRisk ? !!muscleRisk.confirmed : strengthSignal === 'down'
-  const gaining      = lossRate < -NOISE_GAINING_RATE_KG // absolute scale-noise threshold
-  const maxStepGoal  = stepCeiling({ baselineStepAvg, userMaxStepBudget })
-  const nextStepGoal = Math.min(currentSteps + 2000, maxStepGoal)
-  const lowerStepGoal = Math.max(baselineSteps, currentSteps - 1000)
-
-  // healthy band: from a gentle floor (~60% of ideal) up to the safe ceiling
-  const healthyFloor = idealRateKg * 0.6
-  const onTrack  = actualRate >= healthyFloor && actualRate <= safeRateKg * 1.1
-  const tooFast  = actualRate > safeRateKg * 1.1
-  // only "too slow" if losing meaningfully less than a healthy minimum
-  const tooSlow  = actualRate < healthyFloor
-  // Activity is credited back as food. A larger step prescription therefore
-  // cannot promise faster loss at the full allowance. Deadline pressure is
-  // reported separately; the budget engine controls the planned deficit.
-  const scheduleNeedsMovement = false
-
-  // Never escalate a movement prescription from a target the user has not
-  // actually demonstrated.  This prevents the controller from treating an
-  // uncompleted 14k target as evidence that 16k is needed.
-  const movementNeedsProof = !losingMuscle && !tooFast && (gaining || tooSlow || scheduleNeedsMovement) && (
-    recentStepDays < 5 || recentAvgSteps == null || recentAvgSteps < currentSteps * 0.95
-  )
-  const cardioNeedsProof = !losingMuscle && !tooFast && currentCardioMin > 0 && requiredZone2Sessions > 0 &&
-    zone2CompletedSessions < requiredZone2Sessions
-  if (movementNeedsProof || cardioNeedsProof) {
-    return {
-      status: 'movement_adherence',
-      headline: movementNeedsProof ? 'Complete the current step target before increasing it' : 'Complete the current Zone 2 plan before adding more',
-      actions: movementNeedsProof
-        ? [`Your recent average is ${recentAvgSteps == null ? 'not available' : Math.round(recentAvgSteps).toLocaleString()} steps across ${recentStepDays} logged day${recentStepDays === 1 ? '' : 's'}.`, `Hold ${currentSteps.toLocaleString()} steps/day and log at least 5 days before changing the prescription.`, 'Unfinished movement cannot be used as evidence that calories need to fall.']
-        : [`You have logged ${zone2CompletedSessions} of ${requiredZone2Sessions} planned Zone 2 session${requiredZone2Sessions === 1 ? '' : 's'} this week.`, 'Complete the current sessions before adding more cardio or reducing calories.', 'Log each session in Today so the next recommendation reflects what actually happened.'],
-      cardioRx: null,
-      recommendedSteps: currentSteps,
-      muscleWatch: !!muscleRisk?.watch,
-      goalTooAggressive,
-      ...stats,
-    }
-  }
-
-  // Confirmed muscle risk outranks movement cooldown: strength loss is the
-  // more consequential signal and must not be hidden for a review week.
-  if (losingMuscle) {
-    return {
-      status: 'muscle_risk',
-      headline: 'Strength is dropping - ease the deficit',
-      actions: [
-        'Falling lifts can reflect fatigue or under-recovery; they are a risk signal, not proof of muscle loss.',
-        'Review your food allowance and recovery before reducing intake further.',
-        'Keep protein dynamic, prioritise sleep 7.5h+.',
-      ],
-      cardioRx: null,
-      recommendedSteps: currentSteps,
-      muscleWatch: !!muscleRisk?.watch,
-      goalTooAggressive,
-      ...stats,
-    }
-  }
-
-  const stepChangeNeeded = gaining || tooSlow || scheduleNeedsMovement || (onTrack && currentSteps > baselineSteps)
-  if (stepChangeNeeded && !stepAdjustmentEligible) {
-    return {
-      status: 'movement_hold',
-      headline: 'Hold this movement target for 7 days',
-      actions: ['Movement goals are reviewed weekly.', `Keep ${currentSteps.toLocaleString()} steps/day until the review window is complete.`, 'The baseline food target stays steady; completed extra steps still earn their usual food credit.'],
-      cardioRx: null,
-      recommendedSteps: currentSteps,
-      goalTooAggressive,
-      ...stats,
-    }
-  }
-
-  let status, headline, actions = [], cardioRx = null
-
-  if (gaining) {
-    if (currentSteps < maxStepGoal) {
-      status = 'lever_steps'
-      headline = `Trend is rising ${Math.abs(lossRate).toFixed(2)} kg/wk — increase steps first`
-      actions = [
-        'Your smoothed trend is going up, so the deficit is not real right now.',
-        `Raise the daily step goal to ${nextStepGoal.toLocaleString()} (from ${currentSteps.toLocaleString()}) and hold it for 7 days.`,
-        'Audit logging too: untracked oils, sauces and bites are common causes.',
-      ]
-    } else if (currentCardioMin < 90) {
-      status = 'lever_cardio'
-      headline = 'Trend is rising — add Zone 2 before cutting food'
-      const addMin = currentCardioMin === 0 ? 40 : currentCardioMin < 60 ? 60 : 90
-      const sessions = addMin <= 40 ? '2×20 min' : addMin <= 60 ? '2×30 min' : '3×30 min'
-      cardioRx = {
-        weeklyMin: addMin, sessions, sessionsPerWeek: addMin <= 60 ? 2 : 3, minutesPerSession: addMin <= 60 ? Math.round(addMin / 2) : 30,
-        intensity: 'Zone 2 (can hold a conversation, ~60-70% max HR)',
-        when: 'Rest days or AFTER lifting — never before leg day',
-        what: 'Incline walk, cycling, or elliptical. Keep it boring and easy.',
-      }
-      actions = [
-        'Your smoothed trend is going up, so the deficit is not real right now.',
-        `Keep ${currentSteps.toLocaleString()} steps and add ${sessions} of Zone 2 cardio.`,
-        'Only reduce calories after logging and movement have been consistent for 7 days.',
-      ]
-    } else {
-      status = 'lever_calories'
-      headline = 'Movement is maxed — trim calories last'
-      actions = [
-        'Your smoothed trend is going up despite the movement plan.',
-        'Audit logging carefully, then trim ~150 kcal from the daily target.',
-        `Keep protein at ${proteinTargetForWeight(currentWeight)}g and reassess after 7 days.`,
-      ]
-    }
-  } else if (tooFast) {
-    status = 'too_fast'
-    headline = `Losing ${actualRate.toFixed(2)} kg/wk — above the planning ceiling`
-    actions = [
-      `You're above the muscle-sparing ceiling (~${safeRateKg.toFixed(2)} kg/wk).`,
-      "Review Today's allowance and recovery before another change.",
-      'Review several weeks of trend; early water changes can exaggerate the apparent rate.',
-    ]
-  } else if (onTrack) {
-    status = 'on_track'
-    headline = `On track — losing ${actualRate.toFixed(2)} kg/wk`
-    actions = [
-      'You\'re losing at a healthy, muscle-sparing rate.',
-      goalTooAggressive
-        ? scheduleNeedsMovement
-          ? `Raise the step goal to ${nextStepGoal.toLocaleString()}/day to improve the trend, but the selected deadline still requires an unsafe rate. Do not push beyond ${maxStepGoal.toLocaleString()} steps to chase it.`
-          : 'Your selected deadline requires an unsafe rate. Keep the healthy pace instead of pushing beyond the movement ceiling.'
-        : currentSteps > baselineSteps
-        ? `You can reduce the step goal to ${lowerStepGoal.toLocaleString()} and hold it for 7 days. Earned food follows actual movement.`
-        : 'Hold the current movement and calorie plan.',
-      'Trend weight is moving the right way — consistency is doing its job.',
-    ]
-  } else if (tooSlow) {
-    status = 'too_slow'
-    // LEVER ORDER: steps → Zone 2 → calories
-    if (currentSteps < maxStepGoal) {
-      const newSteps = nextStepGoal
-      status = 'lever_steps'
-      headline = 'Stalled — bump daily steps first'
-      actions = [
-        `Raise step goal to ${newSteps.toLocaleString()}/day (was ${currentSteps.toLocaleString()}).`,
-        'Cheapest lever — burns fat without touching recovery or food.',
-        'Give it 7 days before changing anything else.',
-      ]
-    } else if (currentCardioMin < 90) {
-      const addMin = currentCardioMin === 0 ? 40 : currentCardioMin < 60 ? 60 : 90
-      const sessions = addMin <= 40 ? '2×20 min' : addMin <= 60 ? '2×30 min' : '3×30 min'
-      status = 'lever_cardio'
-      headline = 'Still stalled — add Zone 2 cardio'
-      cardioRx = {
-        weeklyMin: addMin, sessions, sessionsPerWeek: addMin <= 60 ? 2 : 3, minutesPerSession: addMin <= 60 ? Math.round(addMin / 2) : 30,
-        intensity: 'Zone 2 (can hold a conversation, ~60-70% max HR)',
-        when: 'Rest days or AFTER lifting — never before leg day',
-        what: 'Incline walk, cycling, or elliptical. Keep it boring and easy.',
-      }
-      actions = [
-        `Add ${sessions} of Zone 2 cardio (${addMin} min/week total).`,
-        'Zone 2 burns fat while sparing recovery — unlike HIIT on a cut.',
-        'Schedule after lifts or on rest days. Steps stay where they are.',
-      ]
-    } else {
-      status = 'lever_calories'
-      headline = 'Steps & cardio maxed — trim calories last'
-      actions = [
-        'You\'ve maxed movement. Now cut ~150 kcal from the daily target.',
-        `Take it from carbs on rest days, keep protein at ${proteinTargetForWeight(currentWeight)}g.`,
-        'This is the last lever for a reason — protect food as long as possible.',
-      ]
-    }
-  } else {
-    status = 'on_track'
-    headline = 'Holding steady'
-    actions = ['Stay the course and keep logging.']
-  }
-
-  if ((status === 'too_fast' || status === 'lever_calories') && !calorieAdjustmentEligible) {
-    status = 'calorie_hold'
-    headline = 'Hold the calorie target for the review window'
-    actions = [
-      `A calorie change was made recently; hold it for ${calorieCooldownDays} days before changing food again.`,
-      'Keep logging weight, meals, movement, and training so the next decision uses a complete response window.',
-    ]
-    cardioRx = null
-  }
-
-  if (status === 'lever_calories') {
-    headline='Review calorie calibration'
-    actions=['Keep logging food, steps and morning weights.', "Use Today's calorie target; its weekly review adjusts the estimate from actual results.", 'If the allowance reaches its floor, review the timeline instead of stacking further calorie cuts.']
-  }
-  if (status === 'lever_steps') {
-    headline = `${gaining ? 'Rising trend' : 'Slower trend'} — review logs and movement`
-    actions = [
-      `Optional step goal: ${nextStepGoal.toLocaleString()}/day within your movement limit.`,
-      'Completed extra steps earn food. Eating that credit preserves the planned deficit; it does not make the cut faster.',
-      'Review complete food logs and the next calorie calibration. Extend the timeline if the required rate exceeds the planning ceiling.',
-    ]
-  } else if (status === 'lever_cardio') {
-    headline = 'Review the trend; optional Zone 2 plan'
-    actions = ['Use this cardio plan for fitness and routine within your recovery capacity.', 'Completed incline walking earns food after step overlap. Extra activity with its full food credit keeps the same planned deficit.', 'Review logging and the weekly budget before changing food or the deadline.']
-  }
-  const recommendedSteps = status === 'lever_steps'
-    ? nextStepGoal
-    : status === 'on_track'
-      ? (scheduleNeedsMovement ? nextStepGoal : lowerStepGoal)
-      : currentSteps
-  return { status, headline, actions, cardioRx, recommendedSteps, muscleWatch: !!muscleRisk?.watch, goalTooAggressive, ...stats }
-}
-
-
-/* ───────────────────────────────────────────────────────────────
-   5b. REFEED / DIET-BREAK ADVISOR
-   A genuine plateau (flat trend despite adherence) 4+ weeks into a
-   cut is often adaptive: lowered NEAT, cortisol water retention,
-   leptin drop. A structured refeed (1 day at maintenance, carbs up)
-   or a full diet break (1 week at maintenance, 8+ weeks in) is the
-   evidence-based reset. Returns null when not warranted.
-─────────────────────────────────────────────────────────────── */
-export function suggestRefeed({ logs, weeksIntoCut, maintenance, targetCalories = null, currentWeight = null, proteinFactor = PROTEIN_CONFIG.factor, movementAdherence = null }) {
-  const trend = trendWeight(logs)
+// Optional guidance requires a recent trend and evidence of logged adherence.
+export function suggestRefeed({ logs, weeksIntoCut, maintenance, targetCalories = null, currentWeight = null, proteinFactor = PROTEIN_CONFIG.factor, movementAdherence = null, asOfDate = null }) {
+  const trend = trendWeight(asOfDate ? logs.filter(log => log.date < asOfDate) : logs)
   if (trend.length < 10) return null
 
   // rate over the trailing ~14 days
   const last = trend[trend.length - 1]
+  if (asOfDate && _daySpan(last.date, asOfDate) > 3) return null
   const cutoffDate = _shiftDate(last.date, -14)
   const past = trend.filter(t => t.date <= cutoffDate)
   if (!past.length) return null
@@ -771,9 +323,9 @@ export function suggestRefeed({ logs, weeksIntoCut, maintenance, targetCalories 
   const mealCoverage = adherenceWindow.length / calendarDays
   if (!adherenceWindow.length) return null
   const fallbackTarget = Math.max(MIN_CALS, maintenance - 600)
-  const avgTarget = adherenceWindow.reduce((sum, l) => sum + (l.planSnapshot?.eatTarget ?? targetCalories ?? fallbackTarget), 0) / adherenceWindow.length
+  const avgTarget = adherenceWindow.reduce((sum, l) => sum + Number(l.planSnapshot?.eatTarget ?? targetCalories ?? fallbackTarget), 0) / adherenceWindow.length
   const avgIntake = adherenceWindow.reduce((sum, l) => sum + l.meals.reduce((day, meal) => day + (+meal.cals || 0), 0), 0) / adherenceWindow.length
-  if (!Number.isFinite(avgIntake) || Math.abs(avgIntake-avgTarget) > 150) return null
+  if (!Number.isFinite(avgIntake) || !Number.isFinite(avgTarget) || Math.abs(avgIntake-avgTarget) > 150) return null
 
   if (weeksIntoCut * 7 >= 14 && mealCoverage >= 0.95 && movementAdherence === 1 && rate >= -0.05 && rate <= 0.05) {
     const protein = proteinTargetForWeight(currentWeight, { factor: proteinFactor })
@@ -848,9 +400,5 @@ export function buildDayPlan({baseTarget,maintenance,floor=MIN_CALS,activityCred
 }
 
 export const ENGINE_CONST = {
-  MIN_CALS, SAFE_RATE, IDEAL_RATE,
-  NOISE_GAINING_RATE_KG, NOISE_STALLED_RATE_KG, REFEED_FLAT_RATE_KG,
-  PROTEIN_CONFIG, EWMA_CONFIG, ENERGY_DENSITY_CONFIG,
-  DEFAULT_MAX_STEP_BUDGET, MOVEMENT_HOLD_DAYS, CALORIE_HOLD_DAYS,
-  LEANNESS_CONFIG,
+  SAFE_RATE, IDEAL_RATE, PROTEIN_CONFIG, DEFAULT_MAX_STEP_BUDGET,
 }

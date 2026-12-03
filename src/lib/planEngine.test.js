@@ -18,7 +18,6 @@ import {
   analyzeTDEE,
   evaluateMuscleRisk,
   inferBodyComp,
-  projectGoal,
 } from "./cutEngine.js";
 import { restoredSetup, restoredLogs } from "./compatData.js";
 
@@ -655,20 +654,23 @@ test("consecutive strength weeks sort numerically and missing BF cannot invent c
     null,
   );
 });
-test("flat weight at the scale goal is reached rather than stalled", () => {
-  const logs = series().map((l) => ({ ...l, weight: 79 }));
-  assert.equal(
-    projectGoal({
-      logs,
-      currentWeight: 79,
-      currentBF: 15,
-      goalBF: 12,
-      leanMass: 67,
-      targetWeight: 79,
-    }).reached,
-    true,
-  );
+test("flat weight exactly at the scale goal confirms maintenance", () => {
+  const startDate = shiftDay(date, -20);
+  const logs = Array.from({ length: 7 }, (_, index) => ({ date: shiftDay(date, -index), weight: 79.2 }));
+  const energy = getAdaptiveTDEE({ ...setup, startWeight: 85, startDate, goalWeight: 79.2 }, logs, date);
+  assert.equal(energy.phase, "maintenance");
+  assert.equal(energy.projection.reached, true);
 });
+
+test("a log for a different date cannot override the selected day", () => {
+  const yesterday = shiftDay(date, -1);
+  const selected = { date: yesterday, steps: setup.stepGoal, meals: [] };
+  const other = { date, steps: setup.stepGoal + 5000, meals: [] };
+  const plan = getPlanForDate({ date: yesterday, log: other, setup, logs: [selected, other] });
+  assert.equal(plan.energy.stepCredit, 0);
+  assert.equal(plan.energy.records.at(-1).date, yesterday);
+});
+
 test("restoration preserves original-only fields, newer facts and past prescriptions", () => {
   const classic = { name: "Original", startBF: 20 };
   assert.equal(restoredSetup(classic, { profile: { name: "New" } }), classic);
@@ -686,7 +688,9 @@ test("restoration preserves original-only fields, newer facts and past prescript
   const [log] = restoredLogs(rows, newer);
   assert.equal(log.sleep, 8);
   assert.equal(log.steps, 15000);
-  assert.equal(log.planSnapshot, null);
+  assert.equal(log.planSnapshot.eatTarget, 1900);
+  assert.equal(log.recordReviewVersions.original.steps, 8000);
+  assert.equal(log.recordReviewVersions.imported.steps, 15000);
   assert.equal(log.recordNeedsReview, true);
   rows[0].value.planSnapshot = { modelVersion: 4, eatTarget: 1900 };
   assert.equal(restoredLogs(rows, newer)[0].steps, 8000);

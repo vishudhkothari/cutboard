@@ -5,7 +5,7 @@
    - Hashed build assets (/assets/*): cache-first — their names change
      every build, so they are immutable by construction.
    Data (Supabase) is never intercepted. */
-const CACHE = 'cutboard-v5'
+const CACHE = 'cutboard-v6'
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(['/'])))
@@ -14,7 +14,7 @@ self.addEventListener('install', e => {
 
 self.addEventListener('activate', e => {
   e.waitUntil(
-    caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+    caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith('cutboard-') && key !== CACHE).map(key => caches.delete(key))))
       .then(() => self.clients.claim())
   )
 })
@@ -26,8 +26,18 @@ self.addEventListener('fetch', e => {
   if (e.request.mode === 'navigate') {
     e.respondWith(
       fetch(e.request)
-        .then(r => { caches.open(CACHE).then(c => c.put('/', r.clone())); return r })
-        .catch(() => caches.match('/'))
+        .then(async response => {
+          if (response.ok && url.pathname === '/') {
+            try {
+              const cache = await caches.open(CACHE)
+              await cache.put('/', response.clone())
+            } catch {
+              // A failed cache update should not replace a successful navigation.
+            }
+          }
+          return response
+        })
+        .catch(async () => (await caches.match('/')) ?? Response.error())
     )
     return
   }

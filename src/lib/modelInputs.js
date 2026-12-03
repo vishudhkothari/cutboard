@@ -1,3 +1,5 @@
+import { accountTimeZone, isTimeZone } from './calendar.js'
+
 // Normalize facts at the model boundary. Never write these copies on load.
 export const numeric = (value) => {
   if (typeof value !== "number" && (typeof value !== "string" || !value.trim()))
@@ -46,6 +48,8 @@ export function normalizeProfile(raw) {
     };
   const value = { ...raw };
   const errors = [];
+  value.timeZone = accountTimeZone(raw);
+  if (raw.timeZone != null && !isTimeZone(raw.timeZone)) errors.push('Choose a valid logging time zone.');
   if (raw.profileNeedsReview)
     errors.push(...(raw.profileReviewIssues?.length ? raw.profileReviewIssues : ["Review and save the restored profile before calculating a target."]));
   for (const [key, label, min, max] of [
@@ -171,7 +175,8 @@ export function normalizeLog(raw) {
   );
   // Preserve legacy metadata, including deliberately recorded zero intake.
   // The evidence helpers above never require these flags for ordinary logs.
-  value.foodComplete = raw.foodComplete === true && Array.isArray(raw.meals) && completeFood(value);
+  value.foodComplete = raw.foodComplete === true && Array.isArray(raw.meals) &&
+    (raw.meals.length === 0 || completeFood(value));
   value.activityComplete = raw.activityComplete === true && hasSteps(value);
   return { value, errors };
 }

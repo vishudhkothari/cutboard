@@ -176,7 +176,8 @@ try {
     "8",
   );
   assert.equal(writes, 0, "Loading existing data must not rewrite it");
-  await page.getByRole("button", {name:"Confirm reviewed day",exact:true}).click();
+  await page.getByRole("columnheader", { name: "Original" }).waitFor();
+  await page.getByRole("button", { name: "Use imported entries", exact: true }).click();
   await page.getByText("of 2080 kcal", { exact: true }).waitFor();
   console.log(
     "PASS production auth and read-only bridge preserving classic and newer facts",
@@ -232,11 +233,11 @@ try {
   rejectFoods=true;
   await page.reload();
   await page.getByRole("alert").filter({hasText:"Simulated food library failure"}).waitFor();
-  await page.getByRole("button",{name:"Sign Out",exact:true}).waitFor();
-  rejectFoods=false;
-  await page.getByRole("button",{name:"Retry loading",exact:true}).click();
   await page.getByText("of 2240 kcal",{exact:true}).waitFor();
-  console.log("PASS shared-food read failures cannot silently remove the saved food library");
+  rejectFoods=false;
+  await page.getByRole("button",{name:"Retry food library",exact:true}).click();
+  await page.getByRole("alert").filter({hasText:"Simulated food library failure"}).waitFor({state:"hidden"});
+  console.log("PASS shared-food read failures are recoverable and leave the private dashboard usable");
   await page.getByLabel("Steps", { exact: true }).fill("16500");
   await page.getByRole("button", { name: "Sign Out", exact: true }).click();
   await page.getByPlaceholder("you@email.com").waitFor();
