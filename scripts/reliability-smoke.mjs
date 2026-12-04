@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
+import { fmtDate, shiftDay } from '../src/lib/calendar.js'
 
 const origin = new URL(process.env.TEST_URL || 'http://127.0.0.1:5174').origin
 const date = '2026-12-03'
@@ -33,8 +34,8 @@ async function fixture(options = {}) {
   const writes = []
   const flags = { photos: false, foods: false, recipeWrite: false, foodWrite: false, ...options.flags }
   const save = (key, value, updated_at = '2026-11-10T10:00:00.000Z') => rows.set(key, { key, value, updated_at, user_id: id })
-  save('setup', structuredClone(profile))
-  save('log:' + date, structuredClone(log))
+  save('setup', { ...profile, ...options.profile })
+  for (const entry of options.logs ?? [log]) save('log:' + entry.date, structuredClone(entry))
   save('recipes', [{ id: 'recipe-retained', name: 'Saved recipe', items: [], perServing: { cals: 200, protein: 10 } }])
   const entered = deferred()
   const release = deferred()
@@ -158,6 +159,31 @@ try {
       assert.equal(await weight(page).inputValue(), '85')
     })
   }
+
+  const cutStart = shiftDay(date, -23)
+  const fastLossLogs = Array.from({ length: 24 }, (_, i) => ({
+    date: shiftDay(cutStart, i), weight: 85 - i * .12, steps: 12000, meals: [{ name: 'Daily total', cals: 2150 }],
+  }))
+  await check('Cut IQ shows the same trend in the card and chart with a goal date at the current plan', {
+    profile: { startDate: cutStart, manualCalTarget: 2200 }, logs: fastLossLogs,
+  }, async ({ page, writes }) => {
+    await button(page, 'Cut IQ').click()
+    const planEstimate = page.getByText('Goal date at current plan · 79 kg', { exact: true }).locator('..')
+    await planEstimate.getByText(/\d{2} \w{3} · in \d+(\.\d+)? weeks/).waitFor()
+    await page.getByText('Recent loss is above the planning ceiling', { exact: true }).waitFor()
+    await planEstimate.getByText('Current trend', { exact: true }).locator('..').getByText('82.6 kg', { exact: true }).waitFor()
+
+    const grid = page.locator('.recharts-cartesian-grid')
+    await grid.scrollIntoViewIfNeeded()
+    const area = await grid.boundingBox()
+    assert.ok(area, 'The trend plot is visible')
+    await page.mouse.move(area.x + area.width - 2, area.y + area.height / 2)
+    const tooltip = page.locator('.recharts-tooltip-wrapper')
+    await tooltip.getByText(fmtDate(date), { exact: true }).waitFor()
+    await tooltip.locator('.recharts-tooltip-item').filter({ hasText: 'Trend' }).getByText('82.6 kg', { exact: true }).waitFor()
+    await tooltip.locator('.recharts-tooltip-item').filter({ hasText: 'Scale' }).getByText('82.24', { exact: true }).waitFor()
+    assert.deepEqual(writes, [])
+  })
 
   await check('a delayed or failed date request cannot expose or write another day', { delayDay: true }, async ({ page, rows, entered, release, writes }) => {
     await button(page, '‹').click()

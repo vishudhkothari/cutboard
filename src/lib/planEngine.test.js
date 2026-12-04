@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  ENERGY_DENSITY,
   STEP_KCAL_PER_1000,
   today,
   shiftDay,
@@ -11,6 +12,7 @@ import {
   createPlanSnapshot,
   getDynamicStepGoal,
   restingEnergy,
+  weeklyTrendWeight,
 } from "./planEngine.js";
 import {
   buildDayPlan,
@@ -308,6 +310,28 @@ test("a positive trend well below the planned rate is not labeled on track", () 
   assert.match(result.review.headline, /more slowly than planned/);
   assert.ok(result.projection.dateMid, 'A sustained downward trend can still support an illustrative date');
 });
+
+test("Cut IQ projects from the latest chart trend at the planned rate when observed loss is fast", () => {
+  const logs = series(24).map((log, i) => ({ ...log, weight: 85 - i * .12 }));
+  const asOfDate = logs.at(-1).date;
+  const profile = { ...setup, startDate: logs[0].date, manualCalTarget: 2200 };
+  logs.at(-1).weight = null;
+  const result = getAdaptiveTDEE(profile, logs, asOfDate);
+  const weighIns = result.records.filter(log => log.weight != null);
+  assert.equal(result.calibration.loggedDays, 24);
+  assert.equal(result.currentWeight.toFixed(2), '82.72');
+  assert.equal(result.currentWeight, weeklyTrendWeight(weighIns, weighIns.at(-1).date));
+  assert.equal(result.review.status, 'too_fast');
+  assert.equal(result.projection.basis, 'plan');
+  const daysToGoal = Math.ceil((result.currentWeight - profile.goalWeight) * ENERGY_DENSITY / (result.base - result.target));
+  assert.equal(result.projection.dateMid, shiftDay(asOfDate, daysToGoal));
+  assert.equal(result.projection.dateFast, undefined);
+
+  const noDeficit = getAdaptiveTDEE({ ...profile, manualCalTarget: 4000 }, logs, asOfDate);
+  assert.equal(noDeficit.projection.early, true);
+  assert.equal(noDeficit.projection.dateMid, undefined);
+});
+
 test("unknown food, missing dates and missing steps are never filled with assumed intake or activity", () => {
   for (const change of [
     (logs) => logs.splice(25, 1),

@@ -3,15 +3,15 @@ import { Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Refere
 import { C, F, GLOW, card, btn, inp, LBL, TT, useIsMobile, buzz } from './lib/theme'
 import { Icon } from './lib/icons'
 import {
-  trendWeight,
   suggestRefeed,
   proteinTargetForWeight,
 } from './lib/cutEngine'
-import { hasSteps } from './lib/planEngine'
+import { hasSteps, weeklyTrendWeight } from './lib/planEngine'
 
 import { daySpan, fmtDate, shiftDay as addDays } from './lib/calendar'
 
 const fmtD = date => date ? fmtDate(date) : '-'
+const formatWeight = weight => `${weight.toFixed(1)} kg`
 const STATUS_COLOR = {
   on_track: C.teal, too_fast: C.orange, too_slow: C.gold, learning: C.textSub,
   gaining: C.red, reached: C.teal, calorie_hold: C.orange,
@@ -33,7 +33,10 @@ export default function CutIQTab({ setup, allLogs, adaptiveTDEE, asOfDate, cutDa
   const save = next => onSaveCutData?.(next)
 
   // ── derived model outputs ──────────────────────────────────
-  const trend=useMemo(()=>trendWeight(allLogs),[allLogs])
+  const chartData = useMemo(() => {
+    const weighIns = allLogs.filter(log => log.weight != null)
+    return weighIns.map(log => ({ date: fmtD(log.date), raw: log.weight, trend: weeklyTrendWeight(weighIns, log.date) }))
+  }, [allLogs])
   const weeksIntoCut = setup?.startDate ? Math.max(0, daySpan(setup.startDate, asOfDate)) / 7 : 0
   const bodyComp=adaptiveTDEE.bodyComp
   const currentBF=adaptiveTDEE.currentBF
@@ -66,7 +69,6 @@ export default function CutIQTab({ setup, allLogs, adaptiveTDEE, asOfDate, cutDa
 
   if (!setup) return <div style={{ textAlign:'center', padding:'60px 0', color:C.textSub }}>Complete setup first</div>
 
-  const chartData = trend.map(t => ({ date:fmtD(t.date), raw:t.raw, trend:t.trend }))
   const goalLabel = setup.goalWeight ? `${+setup.goalWeight} kg` : `${setup.goalBF}% body fat`
 
   return (
@@ -96,7 +98,7 @@ export default function CutIQTab({ setup, allLogs, adaptiveTDEE, asOfDate, cutDa
             </div>
             <div style={{ display:'grid', gap:8 }}>
               {[
-                { label:'Current (trend)', val:`${curWeight?.toFixed(1)} kg`, color:C.text },
+                { label:'Current trend',  val:formatWeight(curWeight), color:C.text },
                 { label:'Est. body fat',   val:currentBF==null?'—':`${(+currentBF).toFixed(1)}%`, color:C.orange },
                 { label:'Goal',            val:goalLabel, color:C.teal },
               ].map(s=>(
@@ -114,17 +116,18 @@ export default function CutIQTab({ setup, allLogs, adaptiveTDEE, asOfDate, cutDa
           </div>
         ) : projection ? (
           <div>
-            <div style={LBL}>Projected to hit {goalLabel}</div>
+            <div style={LBL}>{projection.basis === 'plan' ? `Goal date at current plan · ${goalLabel}` : `Projected to hit ${goalLabel}`}</div>
             <div style={{ fontFamily:F.head, fontWeight:800, fontSize:mobile?28:30, color:C.accent, lineHeight:1.1, marginBottom:4 }}>
               {fmtD(projection.dateMid)} <span style={{ fontSize:15, color:C.textSub, fontWeight:600 }}>· in {projection.weeksMid} weeks</span>
             </div>
             <div style={{ fontSize:11.5, color:C.textFaint, marginBottom:16 }}>
-              Scenarios {fmtD(projection.dateFast)} – {fmtD(projection.dateSlow)} · goal {projection.goalWeight} kg
+              {projection.basis === 'plan' ? `Based on the plan’s ${pace.idealRateKg} kg/week`
+                : `Scenarios ${fmtD(projection.dateFast)} – ${fmtD(projection.dateSlow)}`}
             </div>
             <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:9 }}>
               {[
                 { label:'Current BF', val:currentBF==null?'—':`${(+currentBF).toFixed(1)}%`, color:C.orange },
-                { label:'kg / week',  val:`${Math.abs(projection.meanRateKg)}`,  color:C.teal },
+                { label:'Current trend', val:formatWeight(curWeight), color:C.teal },
                 { label:'kg to goal', val:`${projection.kgToGo}`,                color:C.accent },
               ].map(s=>(
                 <div key={s.label} style={{ textAlign:'center', background:'rgba(255,255,255,0.03)', borderRadius:12, padding:'11px 6px' }}>
@@ -205,7 +208,7 @@ export default function CutIQTab({ setup, allLogs, adaptiveTDEE, asOfDate, cutDa
               </div>
               <div style={{fontSize:13,color:pace.deadlineStatus==='behind'?C.orange:C.textSub,marginTop:10}}>
                 {pace.deadlineStatus==='passed' ? 'Original deadline passed.' : pace.deadlineStatus==='behind' ? 'Recent pace is behind the deadline.' : 'Recent pace meets the deadline requirement.'}
-                {' '}The current-plan rate comes from your prescribed deficit; the projected date uses observed loss.
+                {' '}The current-plan rate comes from your prescribed deficit.
               </div>
             </div>
           )}
@@ -253,14 +256,14 @@ export default function CutIQTab({ setup, allLogs, adaptiveTDEE, asOfDate, cutDa
       {/* ─── Trend weight chart ─── */}
       <div style={card()}>
         <div style={{ fontFamily:F.head, fontWeight:700, fontSize:15, marginBottom:4 }}>Weight Trend</div>
-        <div style={{ fontSize:12, color:C.textSub, marginBottom:14 }}>Faint = daily scale · Bold = smoothed trend (smooths normal fluctuations)</div>
+        <div style={{ fontSize:12, color:C.textSub, marginBottom:14 }}>Faint = scale weight · Bold = 7-day trend</div>
         {chartData.length > 1 ? (
           <ResponsiveContainer width="100%" height={210}>
             <ComposedChart data={chartData} margin={{ top:5, right:8, bottom:5, left:-18 }}>
               <CartesianGrid strokeDasharray="3 3" stroke={C.borderSoft} vertical={false} />
               <XAxis dataKey="date" tick={{ fill:C.textSub, fontSize:10 }} tickLine={false} axisLine={false} minTickGap={28} />
               <YAxis domain={['dataMin - 0.5','dataMax + 0.5']} tick={{ fill:C.textSub, fontSize:10 }} tickLine={false} axisLine={false} />
-              <Tooltip {...TT} />
+              <Tooltip {...TT} formatter={(value, name) => name === 'Trend' ? formatWeight(value) : value} />
               <Line type="monotone" dataKey="raw" stroke={C.textFaint} strokeWidth={1} dot={false} name="Scale" />
               <Line type="monotone" dataKey="trend" stroke={C.accent} strokeWidth={2.5} dot={false} name="Trend" />
               {projection?.goalWeight && <ReferenceLine y={projection.goalWeight} stroke={C.teal} strokeDasharray="5 4" label={{ value:`Goal ${projection.goalWeight}kg`, fill:C.teal, fontSize:10, position:'insideTopRight' }} />}
