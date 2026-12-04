@@ -108,19 +108,19 @@ async function fixture(options = {}) {
     return route.abort()
   })
 
-  if (options.recoveryCopy || options.corruptDemo) {
+  if (options.draft || options.corruptDemo) {
     await context.addInitScript(({ draft, userId, corruptDemo }) => {
       if (draft) {
         const { date, ...other } = draft
         localStorage.setItem('cutboard:draft:v1:' + userId + ':' + date, JSON.stringify({ ...other, date }))
       }
       if (corruptDemo) localStorage.setItem('cutboard:demo:v3', '{')
-    }, { draft: options.recoveryCopy ? log : null, userId: id, corruptDemo: options.corruptDemo })
+    }, { draft: options.draft ?? null, userId: id, corruptDemo: options.corruptDemo })
   }
   const page = await context.newPage()
   page.setDefaultTimeout(10000)
   page.on('pageerror', error => errors.push(error.message))
-  await page.clock.setFixedTime(new Date('2026-12-03T00:30:00Z'))
+  await page.clock.setFixedTime(new Date(options.now ?? '2026-12-03T00:30:00Z'))
   await page.goto(origin)
   await page.getByPlaceholder('you@email.com').fill(user.email)
   await page.locator('input[type="password"]').fill('fixture-password')
@@ -184,20 +184,35 @@ try {
     await until(() => rows.get('log:' + date).value.weight === 84 && rows.get('log:' + date).value.meals.length === 1)
   })
 
-  await check('identical JSON in a different key order clears the recovery copy', { recoveryCopy: true }, async ({ page, id }) => {
+  await check('identical JSON in a different key order clears the recovery copy', { draft: log }, async ({ page, id }) => {
     assert.equal(await recovery(page).count(), 0)
     await page.waitForFunction(key => localStorage.getItem(key) == null, 'cutboard:draft:v1:' + id + ':' + date)
   })
 
-  await check('a stale write shows cloud and local facts and restores only after the user chooses', {}, async ({ page, rows, save }) => {
+  await check('a new day shows cloud history without prompting about an earlier draft', {
+    draft: { ...log, weight: 84 }, now: '2026-12-04T00:30:00Z',
+  }, async ({ page, writes }) => {
+    assert.equal(await weight(page).inputValue(), '')
+    assert.equal(await recovery(page).count(), 0)
+    await button(page, '‹').click()
+    await page.waitForFunction(() => document.querySelector('input[aria-label="Weight"]')?.value === '85')
+    assert.equal(await recovery(page).count(), 0)
+    assert.deepEqual(writes, [])
+  })
+
+  await check('a stale edit reloads the cloud value while the field is focused', {}, async ({ page, rows, save, writes, id }) => {
     save('log:' + date, { ...log, weight: 83 }, '2026-12-03T00:30:01.000Z')
     await weight(page).fill('84')
-    await weight(page).press('Enter')
-    await recovery(page).waitFor()
-    assert.match(await recovery(page).locator('..').innerText(), /Weight.*83.*84/s)
+    await page.waitForFunction(() => document.querySelector('input[aria-label="Weight"]').value === '83')
+    await weight(page).press('Tab')
+    await page.waitForFunction(key => localStorage.getItem(key) == null, 'cutboard:draft:v1:' + id + ':' + date)
+    assert.equal(await recovery(page).count(), 0)
     assert.equal(rows.get('log:' + date).value.weight, 83)
-    await button(page, 'Restore draft for ' + date).click()
-    await until(() => rows.get('log:' + date).value.weight === 84)
+    assert.deepEqual(writes, [])
+    await weight(page).fill('82')
+    await weight(page).press('Enter')
+    await until(() => rows.get('log:' + date).value.weight === 82)
+    assert.deepEqual(writes, ['log:' + date])
   })
 
   await check('focus refreshes a clean day and sign-out does not resubmit acknowledged edits', {}, async ({ page, rows, save, writes, id }) => {

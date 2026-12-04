@@ -51,7 +51,7 @@ select id, public from storage.buckets where id = 'progress-photos';
 
 Profiles without a saved time zone use Asia/Kolkata. Change the zone in Settings when needed. The app assigns dates in that zone and keeps previously saved dates.
 
-An interrupted or conflicting daily save offers a comparison between cloud and local values. Sign-out flushes pending edits and keeps recoverable drafts on this device. Classic and v2 disagreements display both copies. A historical plan keeps its original issued allowance, including a legacy zero.
+Daily logs load from the cloud. If a daily save conflicts with the saved log, the app reloads the cloud version automatically. Sign-out flushes pending edits. Interrupted saves can be included in the JSON backup from Settings. Classic and v2 disagreements display both copies. A historical plan keeps its original issued allowance, including a legacy zero.
 
 Reset removes the account rows except recipes. It then removes private photos. A photo failure shows the completed database reset and offers a separate retry. Settings exports logs and settings as JSON, including diagnostics and a photo file list. Use the photo viewer to open the actual images.
 

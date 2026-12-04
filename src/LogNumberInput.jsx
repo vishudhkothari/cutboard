@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 // Keep the editing string intact (including a trailing decimal point). Commit
 // after a pause or when editing finishes, rather than on every keystroke.
@@ -9,8 +9,11 @@ export default function LogNumberInput({ value, onCommit, ...props }) {
   commitRef.current = onCommit
   const latest = useRef({ draft, value })
   latest.current = { draft, value }
-  useEffect(() => {
-    if (!editing.current) setDraft(String(value ?? ''))
+  useLayoutEffect(() => {
+    setDraft(current => {
+      const number = current === '' ? null : Number(current)
+      return editing.current && number === value ? current : String(value ?? '')
+    })
   }, [value])
   useEffect(() => {
     if (!editing.current || draft.endsWith('.')) return

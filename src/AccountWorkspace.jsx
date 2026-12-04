@@ -16,7 +16,6 @@ import { Header, TabBar, Spin } from './components/Shell'
 import ProfileSettings from './components/ProfileSettings'
 import TodayTab from './components/TodayTab'
 import DayNavigation from './components/DayNavigation'
-import RecordComparison from './components/RecordComparison'
 import ErrorBoundary from './lib/ErrorBoundary'
 import { downloadBackup, downloadLogCSV } from './lib/dataExport'
 
@@ -56,24 +55,6 @@ function rememberPhotoCleanup(key, pending) {
   }
 }
 
-function RecoveryPanel({ entries, choose, retry }) {
-  if (!entries.length) return null
-  return <section style={{ ...card(), margin: '12px auto', maxWidth: 950 }}>
-    <h2 style={{ fontSize: 16, marginTop: 0 }}>Unsynced edits remain on this device</h2>
-    {entries.map(entry => <div key={entry.draft.date} style={{ marginTop: 12 }}>
-      <strong>{entry.draft.date}</strong>
-      {entry.error ? <>
-        <p role="alert">{entry.error}</p>
-        <button type="button" style={btn()} onClick={() => retry(entry.draft)}>Load saved day</button>
-      </> : <>
-        <RecordComparison original={entry.cloud} imported={entry.draft} left="Cloud" right="Local draft" />
-        <button type="button" style={{ ...btn(false, true), marginRight: 8 }} onClick={() => choose(entry, true)}>Restore draft for {entry.draft.date}</button>
-        <button type="button" style={btn(false, true)} onClick={() => choose(entry, false)}>Keep cloud version</button>
-      </>}
-    </div>)}
-  </section>
-}
-
 export default function AccountWorkspace({ session }) {
   const store = useAccountStore()
   const userId = session.user.id
@@ -105,8 +86,8 @@ export default function AccountWorkspace({ session }) {
   const mobile = useIsMobile()
 
   const {
-    logs, recovery, historyIssue, saveError, loadHistory, refreshHistory, readDate,
-    queue, resolve, compareDraft, flush, pause, clear,
+    logs, historyIssue, saveError, loadHistory, refreshHistory, readDate,
+    queue, flush, pause, clear,
   } = useDailyLogs(store, drafts, userId)
   const { resources, errors: resourceErrors, ready: resourceReady, load, loadAll, save, drain } = useAccountResources(store, available)
   const { cut_intel: cutIntel, meal_history: mealHistory, shared_foods: customFoods, recipes, workout_history: workoutHistory, routines } = resources
@@ -403,7 +384,6 @@ export default function AccountWorkspace({ session }) {
         latestWeight={adaptive.latestWeight} goalWeight={adaptive.goalWeight} streak={streaks.logging} buildId={buildId}
         onSettings={() => setSettings(true)} onLogout={DEMO ? null : logout} />
       <TabBar tab={tab} setTab={selectTab} />
-      <RecoveryPanel entries={recovery} choose={resolve} retry={compareDraft} />
       {issue && <div role="alert" style={{ ...card(), color: C.red }}>{issue} {saveError && <button style={btn()} onClick={flush}>Retry saves</button>}</div>}
       {historyIssue && <div role="alert" style={{ ...card(), color: C.orange }}>{historyIssue} <button style={btn()} onClick={refreshHistory}>Refresh logs</button></div>}
       {tabError.map(([key, message]) => <div key={key} role="alert" style={{ ...card(), color: C.orange }}>

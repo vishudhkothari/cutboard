@@ -7,44 +7,25 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 export function useDailyLogs(store, drafts, userId) {
   const [logs, setLogs] = useState([])
-  const [recovery, setRecovery] = useState([])
   const [historyIssue, setHistoryIssue] = useState('')
   const [saveError, setSaveError] = useState('')
   const pending = useRef(new Map())
   const edits = useRef(new Map())
-  const blocked = useRef(new Set())
+  const conflicts = useRef(new Set())
   const timers = useRef(new Map())
   const writes = useRef(new Map())
   const active = useRef(true)
   const paused = useRef(false)
   const refreshRequest = useRef(0)
 
-  const compareDraft = useCallback(async (draft) => {
-    const date = draft.date
-    blocked.current.add(date)
-    let cloud = null
-    let error = ''
-    try {
-      cloud = await store.get(keyFor(date))
-    } catch {
-      error = 'The saved day could not be loaded for comparison.'
-    }
-    if (!active.current || paused.current) return
-    setRecovery(previous => [
-      ...previous.filter(entry => entry.draft.date !== date),
-      { draft: pending.current.get(date) ?? draft, cloud, error },
-    ].sort((a, b) => compareDates(a.draft, b.draft)))
-  }, [store])
-
   const loadHistory = useCallback(async ({ initial = false } = {}) => {
     const request = ++refreshRequest.current
     const startEdits = new Map(edits.current)
     const isCurrent = () => active.current && !paused.current && request === refreshRequest.current
-    const canRefresh = date => isCurrent() && !pending.current.has(date) && (initial || !blocked.current.has(date)) &&
+    const canRefresh = date => isCurrent() && !pending.current.has(date) &&
       startEdits.get(date) === edits.current.get(date)
     const rows = await store.getByPrefix('log:', { acceptRevision: key => canRefresh(key.slice(4)) })
     if (!isCurrent()) return
-    const byDate = new Map(rows.map(log => [log.date, log]))
     setLogs(previous => {
       const next = new Map()
       for (const log of rows) if (canRefresh(log.date)) next.set(log.date, log)
@@ -53,17 +34,10 @@ export function useDailyLogs(store, drafts, userId) {
       return sameJSON(previous, sorted) ? previous : sorted
     })
     if (initial) {
-      const outstanding = []
+      const byDate = new Map(rows.map(log => [log.date, log]))
       for (const draft of drafts.list()) {
-        const cloud = byDate.get(draft.date)
-        if (sameJSON(cloud, draft)) {
-          drafts.acknowledge(draft)
-        } else {
-          blocked.current.add(draft.date)
-          outstanding.push({ draft, cloud: cloud ?? null })
-        }
+        if (canRefresh(draft.date) && sameJSON(byDate.get(draft.date), draft)) drafts.acknowledge(draft)
       }
-      setRecovery(outstanding)
     }
     setHistoryIssue('')
   }, [store, drafts])
@@ -71,7 +45,7 @@ export function useDailyLogs(store, drafts, userId) {
   const readDate = useCallback(async (date, isCurrent = () => true) => {
     const version = edits.current.get(date)
     const accept = () => active.current && !paused.current && isCurrent() &&
-      version === edits.current.get(date) && !pending.current.has(date) && !blocked.current.has(date)
+      version === edits.current.get(date) && !pending.current.has(date)
     const record = await store.get(keyFor(date), { acceptRevision: accept })
     if (record && accept()) setLogs(previous => updateLog(previous, date, record))
   }, [store])
@@ -80,9 +54,23 @@ export function useDailyLogs(store, drafts, userId) {
     if (writes.current.has(date)) return writes.current.get(date)
     const task = Promise.resolve().then(async () => {
       let failures = 0
-      while (active.current && !paused.current && !blocked.current.has(date)) {
+      while (active.current && !paused.current) {
         const payload = pending.current.get(date)
         if (!payload) return true
+
+        if (conflicts.current.has(date)) {
+          const acceptRevision = () => active.current && !paused.current && conflicts.current.has(date)
+          const cloud = await store.get(keyFor(date), { acceptRevision })
+          if (!acceptRevision()) return false
+          drafts.acknowledge(pending.current.get(date))
+          conflicts.current.delete(date)
+          pending.current.delete(date)
+          edits.current.set(date, Symbol())
+          setLogs(previous => updateLog(previous, date, cloud))
+          if (pending.current.size === 0) setSaveError('')
+          return true
+        }
+
         const result = await store.write(keyFor(date), payload, userId)
         if (result.ok) {
           drafts.acknowledge(payload)
@@ -90,8 +78,8 @@ export function useDailyLogs(store, drafts, userId) {
           if (active.current && pending.current.size === 0) setSaveError('')
           failures = 0
         } else if (result.kind === 'conflict') {
-          await compareDraft(payload)
-          return false
+          // Retry the cloud read if it fails, using the saved record as the next editing base.
+          conflicts.current.add(date)
         } else if (result.kind === 'account') {
           return false
         } else {
@@ -105,12 +93,14 @@ export function useDailyLogs(store, drafts, userId) {
       }
       return false
     }).catch((error) => {
-      if (active.current) setSaveError(error.message || 'Could not save your changes.')
+      if (active.current) setSaveError(conflicts.current.has(date)
+        ? 'Could not load the saved day.'
+        : error.message || 'Could not save your changes.')
       return false
     }).finally(() => writes.current.delete(date))
     writes.current.set(date, task)
     return task
-  }, [store, drafts, userId, compareDraft])
+  }, [store, drafts, userId])
 
   const queue = useCallback((log) => {
     if (paused.current) return
@@ -121,33 +111,12 @@ export function useDailyLogs(store, drafts, userId) {
     edits.current.set(date, Symbol())
     pending.current.set(date, log)
     setLogs(previous => updateLog(previous, date, log))
-    if (blocked.current.has(date)) {
-      setRecovery(previous => previous.map(entry => entry.draft.date === date ? { ...entry, draft: log } : entry))
-      return
-    }
     clearTimeout(timers.current.get(date))
     timers.current.set(date, setTimeout(() => {
       timers.current.delete(date)
       persist(date)
     }, 600))
   }, [drafts, persist])
-
-  const resolve = useCallback((entry, useDraft) => {
-    const { draft, cloud, error } = entry
-    if (error) return
-    const date = draft.date
-    edits.current.set(date, Symbol())
-    blocked.current.delete(date)
-    pending.current.delete(date)
-    setRecovery(previous => previous.filter(item => item.draft.date !== date))
-    if (useDraft) {
-      queue(draft)
-    } else {
-      drafts.discard(date)
-      setLogs(previous => updateLog(previous, date, cloud))
-      if (!pending.current.size) setSaveError('')
-    }
-  }, [drafts, queue])
 
   const flush = useCallback(async () => {
     if (paused.current) return false
@@ -172,8 +141,7 @@ export function useDailyLogs(store, drafts, userId) {
     for (const draft of drafts.list()) drafts.discard(draft.date)
     pending.current.clear()
     edits.current.clear()
-    blocked.current.clear()
-    setRecovery([])
+    conflicts.current.clear()
     setLogs([])
     setSaveError('')
   }, [drafts])
@@ -198,5 +166,5 @@ export function useDailyLogs(store, drafts, userId) {
     }
   }, [flush, cancelQueued])
 
-  return { logs, recovery, historyIssue, saveError, loadHistory, refreshHistory, readDate, queue, resolve, compareDraft, flush, pause, clear }
+  return { logs, historyIssue, saveError, loadHistory, refreshHistory, readDate, queue, flush, pause, clear }
 }

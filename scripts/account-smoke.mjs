@@ -203,14 +203,13 @@ try{
   assert.equal(rows.find(r=>r.user_id===b.id&&r.key==="setup").value.startWeight,68);
   assert.deepEqual(violations,[]);
   assert.deepEqual(errors,[]);
-  await second.getByRole("heading",{name:"Unsynced edits remain on this device"}).waitFor();
-  await second.getByRole("button",{name:`Restore draft for ${date}`,exact:true}).click();
-  await second.getByText("of 2240 kcal",{exact:true}).waitFor();
-  await until(()=>rows.find(r=>r.user_id===a.id&&r.key===`log:${date}`).value.steps===16000,"A's recovered edit was not saved");
-  await second.reload();
-  await second.getByText("of 2240 kcal",{exact:true}).waitFor();
+  assert.equal(rows.find(r=>r.user_id===b.id&&r.key===`log:${date}`).value.sleep,7);
+  assert.equal(await second.getByLabel("Steps",{exact:true}).inputValue(),"15000");
   assert.equal(await second.getByRole("heading",{name:"Unsynced edits remain on this device"}).count(),0);
-  console.log("PASS private routines/photos stay scoped, sign-out flushes B's edits, and A's interrupted edit survives account switching and can be recovered");
+  await second.reload();
+  await second.getByText("of 2200 kcal",{exact:true}).waitFor();
+  assert.equal(rows.find(r=>r.user_id===a.id&&r.key===`log:${date}`).value.steps,15000);
+  console.log("PASS private routines/photos stay scoped, sign-out flushes B's edits, and returning to A uses the saved cloud log");
 }catch(error){
   for(let i=0;i<pages.length;i++)console.log(`PAGE ${i}: ${(await pages[i].locator("body").innerText()).slice(-2200)}`);
   throw error;
