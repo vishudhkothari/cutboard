@@ -213,10 +213,68 @@ try {
     assert.equal(await weight(page).count(), 0)
     await button(page, 'Retry this day').click()
     await weight(page).fill('82')
+    page.once('dialog', dialog => dialog.accept())
     await weight(page).press('Enter')
     await until(() => rows.get('log:' + yesterday)?.value.weight === 82)
     assert.equal(rows.get('log:' + date).value.weight, 85)
     assert.deepEqual(writes, ['log:' + yesterday])
+  })
+
+  const reviewStart = shiftDay(date, -13)
+  const issuedTarget = { source: 'captured', modelVersion: 8, eatTarget: 2000, effMaint: 2500, phase: 'cut', isManual: true }
+  const reviewLogs = Array.from({ length: 14 }, (_, i) => ({
+    date: shiftDay(reviewStart, i), weight: (85 - i * .07).toFixed(2), steps: 10000,
+    meals: [{ name: 'Daily total', cals: 2000 }],
+    ...(i === 12 ? { planSnapshot: issuedTarget } : {}),
+  }))
+  await check('past corrections require approval and update TDEE and the forecast', {
+    profile: { startDate: reviewStart }, logs: reviewLogs,
+  }, async ({ page, rows, writes }) => {
+    const pastKey = 'log:' + yesterday
+    const prompts = []
+    let approve = false
+    page.on('dialog', async dialog => {
+      prompts.push(dialog.message())
+      await (approve ? dialog.accept() : dialog.dismiss())
+    })
+    const showEstimate = async (maintenance, intake) => {
+      await page.getByText('Target details', { exact: true }).click()
+      await page.getByText(`Last accepted observation: ${maintenance} kcal maintenance, ${intake} kcal average intake, window ending 03 Dec 2026.`, { exact: true }).waitFor()
+    }
+
+    await showEstimate(2539, 2000)
+    await button(page, '‹').click()
+    await page.waitForFunction(() => document.querySelector('input[aria-label="Weight"]')?.value === '84.16')
+    await weight(page).fill('83.86')
+    await page.waitForTimeout(650)
+    assert.deepEqual(prompts, [], 'Typing into a past-day field leaves confirmation until commit')
+    await weight(page).press('Enter')
+    assert.equal(await weight(page).inputValue(), '84.16')
+    assert.match(prompts[0], /02 Dec 2026.*TDEE and other calculations/)
+    assert.deepEqual(writes, [])
+    assert.equal(rows.get(pastKey).value.weight, '84.16')
+
+    approve = true
+    await weight(page).fill('83.86')
+    await weight(page).press('Enter')
+    await until(() => rows.get(pastKey).value.weight === 83.86)
+    await button(page, '+ Add Meal').click()
+    await page.getByRole('textbox', { name: 'Food / Meal', exact: true }).fill('Missed snack')
+    await page.getByLabel('Calories', { exact: true }).fill('350')
+    await button(page, 'Add').click()
+    await until(() => rows.get(pastKey).value.meals.some(meal => meal.name === 'Missed snack'))
+    assert.equal(prompts.length, 3)
+    assert.deepEqual(rows.get(pastKey).value.planSnapshot, issuedTarget)
+    assert.deepEqual(writes.filter(key => key.startsWith('log:')), [pastKey, pastKey])
+
+    await page.getByRole('button', { name: /Jump to today/ }).click()
+    await showEstimate(2605, 2027)
+    await button(page, 'Cut IQ').click()
+    await page.getByText('Overall loss of 0.53 kg/week across this cut', { exact: true }).waitFor()
+    await page.reload()
+    await weight(page).waitFor()
+    await showEstimate(2605, 2027)
+    assert.equal(prompts.length, 3)
   })
 
   await check('undo restores the meal and keeps a newer weigh-in', {}, async ({ page, rows }) => {

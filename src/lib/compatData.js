@@ -113,3 +113,25 @@ function dayFacts(log, fields) {
   const keys = fields.includes("meals") ? [...fields, "foodComplete"] : fields;
   return Object.fromEntries(keys.map(key => [key, log[key] ?? null]));
 }
+
+// Confirmation resolves the facts the user corrected. Keep the source
+// versions for any other disputes so a later review cannot undo the edit.
+export function resolveEditedFacts(before, log) {
+  if (!log.recordNeedsReview) return log;
+  const changed = changedFacts(before, log);
+  const remaining = log.recordReviewFields.filter(key => !changed.includes(key));
+  if (remaining.length === log.recordReviewFields.length) return log;
+  const next = { ...log, recordReviewFields: remaining };
+  if (!remaining.length) {
+    delete next.recordNeedsReview;
+    delete next.recordReviewFields;
+    delete next.recordReviewVersions;
+  } else if (log.recordReviewVersions) {
+    const { original, imported } = log.recordReviewVersions;
+    next.recordReviewVersions = {
+      original: dayFacts(original ?? {}, remaining),
+      imported: dayFacts(imported ?? {}, remaining),
+    };
+  }
+  return next;
+}

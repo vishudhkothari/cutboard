@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 // Keep the editing string intact (including a trailing decimal point). Commit
 // after a pause or when editing finishes, rather than on every keystroke.
-export default function LogNumberInput({ value, onCommit, ...props }) {
+export default function LogNumberInput({ value, onCommit, autoCommit = true, ...props }) {
   const [draft, setDraft] = useState(String(value ?? ''))
   const editing = useRef(false)
   const commitRef = useRef(onCommit)
@@ -16,13 +16,14 @@ export default function LogNumberInput({ value, onCommit, ...props }) {
     })
   }, [value])
   useEffect(() => {
-    if (!editing.current || draft.endsWith('.')) return
+    if (!autoCommit || !editing.current || draft.endsWith('.')) return
     const next = draft === '' ? null : Number(draft)
     if (next === value || (next !== null && !Number.isFinite(next))) return
     const timer = setTimeout(() => commitRef.current(next), 500)
     return () => clearTimeout(timer)
-  }, [draft, value])
+  }, [autoCommit, draft, value])
   useEffect(() => {
+    if (!autoCommit) return
     const flush = () => {
       if (!editing.current) return
       const { draft, value } = latest.current
@@ -39,13 +40,12 @@ export default function LogNumberInput({ value, onCommit, ...props }) {
       // before blur or its debounce fires. Preserve the last valid entry.
       flush()
     }
-  }, [])
+  }, [autoCommit])
   const commit = () => {
     editing.current = false
     const next = draft.trim() === '' ? null : Number(draft)
-    if (Number.isFinite(next) || next === null) {
-      if (next !== value) onCommit(next)
-    }
+    if ((Number.isFinite(next) || next === null) && next !== value && onCommit(next) === false)
+      setDraft(String(value ?? ''))
   }
   return <input {...props} type="text" inputMode="decimal" value={draft}
     onFocus={() => { editing.current = true }}

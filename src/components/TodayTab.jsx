@@ -116,12 +116,19 @@ export default function TodayTab({ log, dayPlan, adaptiveTDEE, onUseAutomatic, o
 
   const editLog = change => {
     const next = change(localRef.current)
+    if (onSave(next) === false) return false
     localRef.current = next
     setLocal(next)
-    onSave(next)
+    return true
   }
   const upd = (key, value) => editLog(current => ({ ...current, [key]: value }))
   const appendMeals = meals => editLog(current => ({ ...current, meals: [...current.meals, ...meals] }))
+  const logMeal = meal => {
+    if (!appendMeals([meal])) return false
+    onSaveMealHistory?.(meal)
+    buzz(12)
+    return true
+  }
   const resolveLegacy = version => editLog(current => {
     const next = { ...current, ...current.recordReviewVersions?.[version] }
     delete next.recordNeedsReview
@@ -159,7 +166,7 @@ export default function TodayTab({ log, dayPlan, adaptiveTDEE, onUseAutomatic, o
     if (!mf.name || !mf.cals) return
     if (!Number.isFinite(+mf.cals) || +mf.cals <= 0 || ['protein','carbs','fat','fiber'].some(key=>mf[key] && (!Number.isFinite(+mf[key]) || +mf[key]<0))) { alert('Enter positive calories and non-negative macros.'); return }
     const meal = { name: mf.name, cals: +mf.cals, protein: +mf.protein||0, carbs: +mf.carbs||0, fat: +mf.fat||0, fiber: +mf.fiber||0 }
-    appendMeals([meal]); onSaveMealHistory?.(meal); buzz(12)
+    if (!logMeal(meal)) return
     setMf({ name:'', cals:'', protein:'', carbs:'', fat:'', fiber:'' }); setHistorySearch(''); setAddOpen(false)
   }
   const quickAdd = (meal) => {
@@ -167,26 +174,26 @@ export default function TodayTab({ log, dayPlan, adaptiveTDEE, onUseAutomatic, o
       ...(meal.foodId ? { foodId: meal.foodId, amount: meal.amount } : {}),
       ...(meal.recipeId ? { recipeId: meal.recipeId, amount: meal.amount } : {}),
       ...(meal.micros ? { micros: meal.micros } : {}) }
-    appendMeals([m]); onSaveMealHistory?.(m); buzz(12)
+    logMeal(m)
   }
   const removeMeal = index => {
     const removed = localRef.current.meals[index]
     if (!removed) return
-    editLog(current => ({ ...current, meals: current.meals.filter((_, i) => i !== index), foodComplete: false }))
+    if (!editLog(current => ({ ...current, meals: current.meals.filter((_, i) => i !== index), foodComplete: false }))) return
     setEditIdx(null)
     buzz(10)
     showToast(`Removed ${removed.name}`, () => {
-      editLog(current => ({
+      if (!editLog(current => ({
         ...current,
         meals: [...current.meals.slice(0, index), removed, ...current.meals.slice(index)],
-      }))
+      }))) return
       setEditIdx(null)
       setToast(null)
     })
   }
   const dupMeal = index => {
     const meal = localRef.current.meals[index]
-    if (meal) { appendMeals([{ ...meal }]); buzz(12) }
+    if (meal && appendMeals([{ ...meal }])) buzz(12)
   }
   const copySourceLog = copySourceDate === viewDate ? local : allLogs.find(l => l.date === copySourceDate)
   const calendarCells = useMemo(() => {
@@ -210,7 +217,8 @@ export default function TodayTab({ log, dayPlan, adaptiveTDEE, onUseAutomatic, o
   }
   const copyMealsFromDay = () => {
     if (copySourceDate === viewDate || !copySourceLog?.meals?.length) return
-    appendMeals(copySourceLog.meals.map(meal => ({ ...meal }))); setCopyDayOpen(false); buzz(12)
+    if (!appendMeals(copySourceLog.meals.map(meal => ({ ...meal })))) return
+    setCopyDayOpen(false); buzz(12)
   }
   const yesterdayLog = allLogs.find(l => l.date === addDaysStr(viewDate, -1))
   const copyYesterday = () => {
@@ -236,8 +244,8 @@ export default function TodayTab({ log, dayPlan, adaptiveTDEE, onUseAutomatic, o
     } else {
       replacement = { name: editForm.name, cals: +editForm.cals||0, protein: +editForm.protein||0, carbs: +editForm.carbs||0, fat: +editForm.fat||0, fiber: +editForm.fiber||0 }
     }
-    editLog(current => ({ ...current, meals: current.meals.map((meal, i) => i === editIdx ? replacement : meal) }))
-    setEditIdx(null)
+    if (editLog(current => ({ ...current, meals: current.meals.map((meal, i) => i === editIdx ? replacement : meal) })))
+      setEditIdx(null)
   }
   const mobile = useIsMobile()
   const isToday = viewDate === liveDate
@@ -314,7 +322,7 @@ export default function TodayTab({ log, dayPlan, adaptiveTDEE, onUseAutomatic, o
             <div key={key} style={{display:'flex',alignItems:'center',gap:10}}>
               <span style={{width:26,display:'inline-flex',justifyContent:'center'}}><Icon name={icon} size={18} color={C.textSub} /></span>
               <span style={{color:C.textSub,fontSize:13,flex:1}}>{label}</span>
-              <LogNumberInput key={`${viewDate}:${key}`} aria-label={label} step={step} value={local[key]} placeholder={ph} onCommit={value=>upd(key,value)} style={inp({width:mobile?90:100,textAlign:'right',fontFamily:F.mono,fontSize:15,padding:'8px 12px'})} />
+              <LogNumberInput key={`${viewDate}:${key}`} aria-label={label} step={step} value={local[key]} placeholder={ph} autoCommit={isToday} onCommit={value=>upd(key,value)} style={inp({width:mobile?90:100,textAlign:'right',fontFamily:F.mono,fontSize:15,padding:'8px 12px'})} />
               <span aria-hidden="true" style={{fontSize:12,color:unit?C.textSub:'transparent',width:28,flexShrink:0,textAlign:'left'}}>{unit || '—'}</span>
             </div>
           ))}
@@ -451,7 +459,7 @@ export default function TodayTab({ log, dayPlan, adaptiveTDEE, onUseAutomatic, o
           <FoodPicker
             customFoods={customFoods}
             recipes={recipes}
-            onPick={meal => { appendMeals([meal]); onSaveMealHistory?.(meal); buzz(12); setFoodPickerOpen(false); setAddOpen(false) }}
+            onPick={meal => { if (logMeal(meal)) { setFoodPickerOpen(false); setAddOpen(false) } }}
             onAddCustom={onSaveCustomFood}
             onClose={()=>setFoodPickerOpen(false)}
           />

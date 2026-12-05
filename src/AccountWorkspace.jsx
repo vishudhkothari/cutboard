@@ -3,6 +3,7 @@ import { C, F, card, btn, useIsMobile } from './lib/theme'
 import { supabase } from './lib/supabase'
 import { useAccountStore } from './lib/AccountStore'
 import { normalizeProfile, normalizeLog, numeric, validDate, reviewFields } from './lib/modelInputs'
+import { resolveEditedFacts } from './lib/compatData'
 import { createLogDrafts } from './lib/logDrafts'
 import { useDailyLogs } from './lib/useDailyLogs'
 import { RESOURCE_LABELS, useAccountResources } from './lib/useAccountResources'
@@ -11,7 +12,7 @@ import { sameJSON } from './lib/jsonValue'
 import { DEMO } from './lib/demo'
 import { ENGINE_CONST } from './lib/cutEngine'
 import { getPlanForDate, createPlanSnapshot, createTargetResolver, MODEL_VERSION, completeFood, hasSteps } from './lib/planEngine'
-import { accountTimeZone, today, shiftDay } from './lib/calendar'
+import { accountTimeZone, today, shiftDay, fmtDate } from './lib/calendar'
 import { Header, TabBar, Spin } from './components/Shell'
 import ProfileSettings from './components/ProfileSettings'
 import TodayTab from './components/TodayTab'
@@ -187,21 +188,32 @@ export default function AccountWorkspace({ session }) {
   }
 
   const saveLog = useCallback((raw, snapshotOnly = false) => {
-    if (!available() || !validDate(raw?.date) || raw.date > liveDate) return
+    if (!available() || !validDate(raw?.date) || raw.date > liveDate) return false
     const checked = normalizeLog(raw)
-    if (checked.errors.length) { setActionError(checked.errors.join(' ')); return }
+    if (checked.errors.length) { setActionError(checked.errors.join(' ')); return false }
     const date = raw.date
-    const saved = byDate.get(date)?.planSnapshot ?? raw.planSnapshot
-    const captured = date < liveDate && saved?.source !== 'reconstructed' && numeric(saved?.eatTarget) != null && Number(saved.eatTarget) >= 0
+    const historical = date < liveDate
+    const previous = byDate.get(date)
+    let log = snapshotOnly ? raw : checked.value
+    if (historical && !snapshotOnly) {
+      const before = normalizeLog(previous ?? emptyLog(date)).value
+      if (sameJSON(before, log)) return true
+      if (!window.confirm(`Save changes for ${fmtDate(date)} ${date.slice(0, 4)} and use the corrected log for TDEE and other calculations?`)) return false
+      log = resolveEditedFacts(before, log)
+    }
+    const saved = previous?.planSnapshot ?? raw.planSnapshot
+    const captured = historical && saved?.source !== 'reconstructed' && numeric(saved?.eatTarget) != null && Number(saved.eatTarget) >= 0
     try {
       const planSnapshot = captured ? saved : createPlanSnapshot({
-        date, asOfDate: liveDate, log: checked.value, setup, logs, cutIntel, workoutHistory,
-        source: date < liveDate ? 'reconstructed' : 'captured',
+        date, asOfDate: liveDate, log, setup, logs, cutIntel, workoutHistory,
+        source: historical ? 'reconstructed' : 'captured',
       })
       setActionError('')
-      queue({ ...(snapshotOnly ? raw : checked.value), planSnapshot })
+      queue({ ...log, planSnapshot })
+      return true
     } catch (error) {
       setActionError(error.message || 'Unable to calculate the target for this day.')
+      return false
     }
   }, [available, liveDate, byDate, setup, logs, cutIntel, workoutHistory, queue])
 

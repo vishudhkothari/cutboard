@@ -4,6 +4,8 @@ import { C, F, card, inp, LBL, TT, useIsMobile } from '../lib/theme'
 import { estimateRFM, BODY_MEASUREMENTS, normalizeMeasurements } from '../lib/bodyFat'
 import { hasSleep, hasSteps } from '../lib/modelInputs'
 import { shiftDay as addDaysStr, fmtDate } from '../lib/calendar'
+import { emptyLog } from '../lib/dailyLogs'
+import LogNumberInput from '../LogNumberInput'
 import ConsistencyHeatmap from '../ConsistencyHeatmap'
 import ProgressPhotos from './ProgressPhotos'
 
@@ -27,10 +29,11 @@ export default function ProgressTab({ logs, rawLogs, setup, currentBF, goalWeigh
   const stepsData=logs.filter(l=>l.steps!=null).map(l=>({date:fmtDate(l.date),steps:l.steps}))
   const measuredBF = estimateRFM({ heightCm: setup.height, waistIn: measurementForm.waistIn, sex: setup.sex })
   const updateMeasurement = (key, value) => {
-    const nextMeasurements = { ...measurementForm, [key]: value === '' ? null : +value }
+    const nextMeasurements = { ...measurementForm, [key]: value }
+    const base = sundayLog ?? emptyLog(sundayDate)
+    if (onSaveLog?.({ ...base, measurements:nextMeasurements }) === false) return false
     setMeasurementForm(nextMeasurements)
-    const base = sundayLog || { date:sundayDate, weight:null, sleep:null, sleepQuality:null, steps:null, meals:[], notes:'', foodComplete:false, activityComplete:false }
-    onSaveLog?.({ ...base, date:sundayDate, measurements:nextMeasurements })
+    return true
   }
   return (
     <div style={{padding:mobile?12:20,maxWidth:980,margin:'0 auto',display:'grid',gap:mobile?10:16}}>
@@ -90,7 +93,7 @@ export default function ProgressTab({ logs, rawLogs, setup, currentBF, goalWeigh
           <span style={{fontFamily:F.mono,fontSize:11,color:C.textFaint,whiteSpace:'nowrap'}}>{fmtDate(sundayDate)}</span>
         </div>
         <div style={{display:'grid',gridTemplateColumns:mobile?'1fr 1fr':'repeat(3,1fr)',gap:10,marginTop:12}}>
-          {BODY_MEASUREMENTS.filter(m => !m.femaleOnly || setup.sex === 'female').map(m => <label key={m.key} style={{fontSize:11,color:C.textSub}}>{m.label}<span style={{display:'block',fontSize:9.5,color:C.textFaint,margin:'2px 0 5px'}}>{m.hint}</span><input type="number" inputMode="decimal" step="0.1" min="1" value={measurementForm[m.key] ?? ''} onChange={e=>updateMeasurement(m.key,e.target.value)} placeholder="—" style={inp({padding:'8px 9px',fontFamily:F.mono})} /></label>)}
+          {BODY_MEASUREMENTS.filter(m => !m.femaleOnly || setup.sex === 'female').map(m => <label key={m.key} style={{fontSize:11,color:C.textSub}}>{m.label}<span style={{display:'block',fontSize:9.5,color:C.textFaint,margin:'2px 0 5px'}}>{m.hint}</span><LogNumberInput key={sundayDate} value={measurementForm[m.key]} autoCommit={sundayDate === asOfDate} onCommit={value=>updateMeasurement(m.key,value)} placeholder="—" style={inp({padding:'8px 9px',fontFamily:F.mono})} /></label>)}
         </div>
         <div style={{marginTop:14,paddingTop:13,borderTop:`1px solid ${C.border}`,display:'flex',justifyContent:'space-between',alignItems:'center',gap:12,flexWrap:'wrap'}}>
           <div><div style={LBL}>Estimated body fat · RFM</div><div style={{fontSize:11,color:C.textFaint}}>Uses height, waist and sex; not a diagnosis.</div></div>

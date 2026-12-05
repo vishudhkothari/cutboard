@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { getAdaptiveTDEE, getPlanForDate, getDynamicStepGoal, shiftDay } from "./planEngine.js";
 import { normalizeProfile, normalizeLog } from "./modelInputs.js";
-import { restoredSetup, restoredLogs } from "./compatData.js";
+import { restoredSetup, restoredLogs, resolveEditedFacts } from "./compatData.js";
 
 const date="2026-11-12";
 const profile={age:27,height:178,sex:"male",activity:"mod",startWeight:90,startBF:25,goalBF:12,startDate:"2026-10-01",cutLength:90,stepGoal:10000};
@@ -142,6 +142,14 @@ test("conflicting imported facts cannot feed calories or goal confirmation until
   assert.equal(result.steps,20000);
   const s={...profile,manualCalTarget:2000};
   assert.equal(getPlanForDate({date,setup:s,log:result,logs:[result]}).eatTarget,2000);
+  const corrected=resolveEditedFacts(result,{...result,steps:12000});
+  assert.deepEqual(corrected.recordReviewFields,["weight"]);
+  assert.deepEqual(corrected.recordReviewVersions,{original:{weight:raw.weight},imported:{weight:50}});
+  assert.equal(getPlanForDate({date,setup:s,log:corrected,logs:[corrected]}).eatTarget,2080);
+  const resolved=resolveEditedFacts(corrected,{...corrected,weight:85});
+  assert.equal(resolved.recordNeedsReview,undefined);
+  assert.equal(resolved.recordReviewVersions,undefined);
+  assert.equal(getAdaptiveTDEE(s,[resolved],date).latestWeight,85);
   const reviewed={...result,recordNeedsReview:false};
   assert.equal(getPlanForDate({date,setup:s,log:reviewed,logs:[reviewed]}).eatTarget,2400);
   assert.equal(rows[0].value.steps,10000);

@@ -225,7 +225,10 @@ try {
   assert.equal(await page.getByText("Weekly Review", { exact: true }).count(), 0);
   await page.getByText("Sunday body measurements", { exact: true }).waitFor();
   await page.getByText("Progress Photos", { exact: true }).waitFor();
-  await page.getByLabel(/^Waist/).fill("33");
+  const waist = page.getByLabel(/^Waist/);
+  await waist.fill("33");
+  if (sunday !== date) page.once("dialog", dialog => dialog.accept());
+  await waist.press("Enter");
   await page.waitForFunction(({key,sunday})=>new Map(JSON.parse(localStorage.getItem(key))).get(`log:${sunday}`)?.measurements?.waistIn===33,{key,sunday});
   if(sunday!==date){
     const measured=await stored(`log:${sunday}`);
