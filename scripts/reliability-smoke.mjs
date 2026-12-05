@@ -164,14 +164,15 @@ try {
   const fastLossLogs = Array.from({ length: 24 }, (_, i) => ({
     date: shiftDay(cutStart, i), weight: 85 - i * .12, steps: 12000, meals: [{ name: 'Daily total', cals: 2150 }],
   }))
-  await check('Cut IQ shows the same trend in the card and chart with a goal date at the current plan', {
+  await check('Cut IQ projects fast loss from the same trend shown in the chart', {
     profile: { startDate: cutStart, manualCalTarget: 2200 }, logs: fastLossLogs,
   }, async ({ page, writes }) => {
     await button(page, 'Cut IQ').click()
-    const planEstimate = page.getByText('Goal date at current plan · 79 kg', { exact: true }).locator('..')
-    await planEstimate.getByText(/\d{2} \w{3} · in \d+(\.\d+)? weeks/).waitFor()
+    const estimate = page.getByText('Projected to hit 79 kg', { exact: true }).locator('..')
+    await estimate.getByText(`${fmtDate(shiftDay(date, 30))} · in 4.3 weeks`, { exact: true }).waitFor()
+    await estimate.getByText('Overall loss of 0.84 kg/week across this cut', { exact: true }).waitFor()
     await page.getByText('Recent loss is above the planning ceiling', { exact: true }).waitFor()
-    await planEstimate.getByText('Current trend', { exact: true }).locator('..').getByText('82.6 kg', { exact: true }).waitFor()
+    await estimate.getByText('Current trend', { exact: true }).locator('..').getByText('82.6 kg', { exact: true }).waitFor()
 
     const grid = page.locator('.recharts-cartesian-grid')
     await grid.scrollIntoViewIfNeeded()
@@ -182,6 +183,23 @@ try {
     await tooltip.getByText(fmtDate(date), { exact: true }).waitFor()
     await tooltip.locator('.recharts-tooltip-item').filter({ hasText: 'Trend' }).getByText('82.6 kg', { exact: true }).waitFor()
     await tooltip.locator('.recharts-tooltip-item').filter({ hasText: 'Scale' }).getByText('82.24', { exact: true }).waitFor()
+    assert.deepEqual(writes, [])
+  })
+
+  const plateauStart = shiftDay(date, -77)
+  const plateauLogs = Array.from({ length: 78 }, (_, i) => ({
+    date: shiftDay(plateauStart, i), weight: 85 - Math.min(Math.ceil(i / 7), 10) * .5,
+  }))
+  await check('Cut IQ keeps an overall goal date after one flat week', {
+    profile: { startDate: plateauStart, goalWeight: 76, cutLength: 150 }, logs: plateauLogs,
+  }, async ({ page, writes }) => {
+    await button(page, 'Cut IQ').click()
+    const estimate = page.getByText('Projected to hit 76 kg', { exact: true }).locator('..')
+    await estimate.getByText(`${fmtDate(shiftDay(date, 63))} · in 8.9 weeks`, { exact: true }).waitFor()
+    await estimate.getByText('Overall loss of 0.45 kg/week across this cut', { exact: true }).waitFor()
+    await page.getByText('Recent weight loss has slowed', { exact: true }).waitFor()
+    await page.getByText('Recent pace', { exact: true }).locator('..').getByText('0 kg/wk', { exact: true }).waitFor()
+    await page.getByText('At your overall pace, the goal date is within the deadline.', { exact: true }).waitFor()
     assert.deepEqual(writes, [])
   })
 

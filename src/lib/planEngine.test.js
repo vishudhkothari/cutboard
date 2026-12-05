@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  ENERGY_DENSITY,
   STEP_KCAL_PER_1000,
   today,
   shiftDay,
@@ -300,6 +299,8 @@ test("stale weights hold the learned estimate even when no later day record exis
   assert.equal(stale.calibration.status, 'needs_data');
   assert.match(stale.calibration.reason, /over 3 days old/);
   assert.equal(stale.review.actualRateKg, null);
+  assert.equal(stale.projection.early, true);
+  assert.equal(stale.projection.dateMid, undefined);
 });
 
 test("a positive trend well below the planned rate is not labeled on track", () => {
@@ -311,7 +312,7 @@ test("a positive trend well below the planned rate is not labeled on track", () 
   assert.ok(result.projection.dateMid, 'A sustained downward trend can still support an illustrative date');
 });
 
-test("Cut IQ projects from the latest chart trend at the planned rate when observed loss is fast", () => {
+test("Cut IQ projects fast loss from observed progress even when the calorie plan changes", () => {
   const logs = series(24).map((log, i) => ({ ...log, weight: 85 - i * .12 }));
   const asOfDate = logs.at(-1).date;
   const profile = { ...setup, startDate: logs[0].date, manualCalTarget: 2200 };
@@ -322,14 +323,52 @@ test("Cut IQ projects from the latest chart trend at the planned rate when obser
   assert.equal(result.currentWeight.toFixed(2), '82.72');
   assert.equal(result.currentWeight, weeklyTrendWeight(weighIns, weighIns.at(-1).date));
   assert.equal(result.review.status, 'too_fast');
-  assert.equal(result.projection.basis, 'plan');
-  const daysToGoal = Math.ceil((result.currentWeight - profile.goalWeight) * ENERGY_DENSITY / (result.base - result.target));
-  assert.equal(result.projection.dateMid, shiftDay(asOfDate, daysToGoal));
-  assert.equal(result.projection.dateFast, undefined);
+  assert.equal(result.projection.weeklyLossKg, .84);
+  assert.equal(result.projection.dateMid, shiftDay(asOfDate, 31));
 
   const noDeficit = getAdaptiveTDEE({ ...profile, manualCalTarget: 4000 }, logs, asOfDate);
-  assert.equal(noDeficit.projection.early, true);
-  assert.equal(noDeficit.projection.dateMid, undefined);
+  assert.notEqual(noDeficit.review.idealRateKg, result.review.idealRateKg);
+  assert.deepEqual(noDeficit.projection, result.projection);
+});
+
+test("a stalled week slows the overall forecast after ten weeks of loss without erasing it", () => {
+  const profile = { ...setup, startDate: '2026-01-01', goalWeight: 76, cutLength: 150 };
+  const logs = Array.from({ length: 78 }, (_, i) => ({
+    date: shiftDay(profile.startDate, i),
+    weight: 85 - Math.min(Math.ceil(i / 7), 10) * .5,
+  }));
+  const before = getAdaptiveTDEE(profile, logs, logs[70].date);
+  const asOfDate = logs.at(-1).date;
+  const after = getAdaptiveTDEE(profile, logs, asOfDate);
+  assert.equal(before.projection.weeklyLossKg, .5);
+  assert.equal(after.review.actualRateKg, 0);
+  assert.equal(after.currentWeight, 80);
+  assert.equal(after.projection.weeklyLossKg, .45);
+  assert.equal(after.projection.dateMid, shiftDay(asOfDate, 63));
+  assert.ok(after.projection.dateMid > before.projection.dateMid);
+  assert.equal(after.review.deadlineStatus, 'on_pace');
+});
+
+test("the forecast uses elapsed calendar time when weekly pace cannot be measured", () => {
+  const profile = { ...setup, startDate: '2026-01-01', goalWeight: 76 };
+  const logs = [0, 7, 21, 28, 42, 56, 70].map(i => ({
+    date: shiftDay(profile.startDate, i), weight: 85 - i / 14,
+  }));
+  const asOfDate = logs.at(-1).date;
+  const result = getAdaptiveTDEE(profile, logs, asOfDate);
+  assert.equal(result.review.actualRateKg, null);
+  assert.equal(result.projection.weeklyLossKg, .5);
+  assert.equal(result.projection.dateMid, shiftDay(asOfDate, 56));
+  assert.equal(result.review.deadlineStatus, 'behind');
+
+  for (const rate of [0, .5]) {
+    const nonLosingLogs = logs.map(log => ({
+      ...log, weight: 85 + rate * (85 - log.weight),
+    }));
+    const nonLosing = getAdaptiveTDEE(profile, nonLosingLogs, asOfDate);
+    assert.equal(nonLosing.projection.stalled, true);
+    assert.equal(nonLosing.projection.dateMid, undefined);
+  }
 });
 
 test("unknown food, missing dates and missing steps are never filled with assumed intake or activity", () => {

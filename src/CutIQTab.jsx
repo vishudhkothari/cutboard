@@ -93,7 +93,7 @@ export default function CutIQTab({ setup, allLogs, adaptiveTDEE, asOfDate, cutDa
                 Building your projection
               </div>
               <div style={{ fontSize:12.5, color:C.textSub, marginTop:8, lineHeight:1.5 }}>
-                {projection.reason||'Record enough recent weigh-ins before a goal date can be estimated.'}
+                {projection.reason}
               </div>
             </div>
             <div style={{ display:'grid', gap:8 }}>
@@ -111,18 +111,20 @@ export default function CutIQTab({ setup, allLogs, adaptiveTDEE, asOfDate, cutDa
           </div>
         ) : projection?.stalled ? (
           <div style={{ textAlign:'center', padding:'14px 0' }}>
-            <div style={{ fontFamily:F.head, fontWeight:800, fontSize:20, color:C.gold }}>Trend is flat right now</div>
-            <div style={{ fontSize:13, color:C.textSub, marginTop:6 }}>Not enough downward movement to project. Check the coach panel below.</div>
+            <div style={{ fontFamily:F.head, fontWeight:800, fontSize:20, color:C.gold }}>No goal date at your overall pace</div>
+            <div style={{ fontSize:13, color:C.textSub, marginTop:6 }}>A goal date needs a clearer downward trend across your cut.</div>
           </div>
         ) : projection ? (
           <div>
-            <div style={LBL}>{projection.basis === 'plan' ? `Goal date at current plan · ${goalLabel}` : `Projected to hit ${goalLabel}`}</div>
+            <div style={LBL}>Projected to hit {goalLabel}</div>
             <div style={{ fontFamily:F.head, fontWeight:800, fontSize:mobile?28:30, color:C.accent, lineHeight:1.1, marginBottom:4 }}>
               {fmtD(projection.dateMid)} <span style={{ fontSize:15, color:C.textSub, fontWeight:600 }}>· in {projection.weeksMid} weeks</span>
             </div>
+            <div style={{ fontSize:12.5, color:C.textSub, marginBottom:4 }}>
+              Overall loss of {projection.weeklyLossKg} kg/week across this cut
+            </div>
             <div style={{ fontSize:11.5, color:C.textFaint, marginBottom:16 }}>
-              {projection.basis === 'plan' ? `Based on the plan’s ${pace.idealRateKg} kg/week`
-                : `Scenarios ${fmtD(projection.dateFast)} – ${fmtD(projection.dateSlow)}`}
+              25% faster to 25% slower · {fmtD(projection.dateFast)} – {fmtD(projection.dateSlow)}
             </div>
             <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:9 }}>
               {[
@@ -201,15 +203,18 @@ export default function CutIQTab({ setup, allLogs, adaptiveTDEE, asOfDate, cutDa
             <div style={{marginTop:14,paddingTop:14,borderTop:`1px solid ${C.borderSoft}`}}>
               <div style={{display:'grid',gridTemplateColumns:'repeat(3,minmax(0,1fr))',gap:12,fontSize:14,color:C.textSub}}>
                 {[
-                  ['Observed', pace.actualRateKg],
+                  ['Recent pace', pace.actualRateKg],
                   ['Current plan', pace.idealRateKg],
                   ['Deadline needs', pace.requiredRateKg],
                 ].map(([label,rate])=><div key={label}><div>{label}</div><strong style={{color:C.text,fontFamily:F.mono,fontSize:13}}>{rate==null?'—':`${rate} kg/wk`}</strong></div>)}
               </div>
-              <div style={{fontSize:13,color:pace.deadlineStatus==='behind'?C.orange:C.textSub,marginTop:10}}>
-                {pace.deadlineStatus==='passed' ? 'Original deadline passed.' : pace.deadlineStatus==='behind' ? 'Recent pace is behind the deadline.' : 'Recent pace meets the deadline requirement.'}
-                {' '}The current-plan rate comes from your prescribed deficit.
-              </div>
+            </div>
+          )}
+          {projection?.dateMid && !adaptiveTDEE.deadlineMissed && (
+            <div style={{fontSize:13,color:pace.deadlineStatus==='behind'?C.orange:C.textSub,marginTop:10}}>
+              {pace.deadlineStatus==='behind'
+                ? 'At your overall pace, the goal date falls after the deadline.'
+                : 'At your overall pace, the goal date is within the deadline.'}
             </div>
           )}
         </div>

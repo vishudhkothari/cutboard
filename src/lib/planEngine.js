@@ -31,6 +31,7 @@ export { daySpan, shiftDay, today } from "./calendar.js";
 export const STEP_KCAL_PER_1000 = 40;
 export const ENERGY_DENSITY = 7700;
 export const MODEL_VERSION = 8;
+const MINIMUM_LOSS_RATE = 0.1;
 const finite = (x) =>
   (typeof x === "number" || (typeof x === "string" && x.trim() !== "")) &&
   Number.isFinite(+x);
@@ -60,10 +61,15 @@ function dateIndex(rows, date, after = false) {
 const dateRange = (rows, first, last) => rows.slice(dateIndex(rows, first), dateIndex(rows, last, true));
 const meanWeight = (weighIns) => weighIns.reduce((sum, log) => sum + log.weight, 0) / weighIns.length;
 
+function trendWeighIns(weighIns, date) {
+  const week = dateRange(weighIns, shiftDay(date, -6), date);
+  return week.length >= 3 ? week : week.slice(-1);
+}
+
 // Accepts weigh-ins that passed validation, sorted by date.
 export function weeklyTrendWeight(weighIns, date) {
-  const week = dateRange(weighIns, shiftDay(date, -6), date);
-  return week.length >= 3 ? meanWeight(week) : week.at(-1)?.weight ?? null;
+  const week = trendWeighIns(weighIns, date);
+  return week.length ? meanWeight(week) : null;
 }
 
 function cached(cache, key, compute) {
@@ -236,6 +242,12 @@ function invalidEnergy(profile, inputIssues) {
     calibration:{status:"review_profile",loggedDays:0,foodDays:0,stepDays:0,weighIns:0},
   };
 }
+function lossBetween(earlier, later) {
+  const origin = earlier[0].date;
+  const meanDay = rows => rows.reduce((sum, log) => sum + daySpan(origin, log.date), 0) / rows.length;
+  return (meanWeight(earlier) - meanWeight(later)) * 7 / (meanDay(later) - meanDay(earlier));
+}
+
 function weeklyLoss(logs, asOfDate, start) {
   const from = shiftDay(asOfDate, -13), middle = shiftDay(asOfDate, -6);
   const weighed = dateRange(logs, from > start ? from : start, asOfDate).filter(l => finite(l.weight));
@@ -249,8 +261,7 @@ function weeklyLoss(logs, asOfDate, start) {
     previous.length >= 3 &&
     daySpan(recent.at(-1).date, asOfDate) <= 3 &&
     daySpan(previous[0].date, recent.at(-1).date) >= 10;
-  const meanDay = (rows) => rows.reduce((s,l)=>s+Date.parse(l.date),0)/rows.length/86400000;
-  return canMeasure ? (meanWeight(previous)-meanWeight(recent))*7/(meanDay(recent)-meanDay(previous)) : null;
+  return canMeasure ? lossBetween(previous, recent) : null;
 }
 
 const deficitCapacity = (base, weight, floor) => Math.max(0,
@@ -396,17 +407,57 @@ function weeklyFoodPlan({ setup, logs, asOfDate, reviewDate, floor, formulaFor, 
   return decision;
 }
 
-function reviewFor(energy, logs, asOfDate) {
-  const loss = weeklyLoss(logs, asOfDate, energy.profile.startDate);
+function projectGoal(energy, weighIns, asOfDate) {
+  if (energy.phase === "maintenance") return { reached: true };
+  if (energy.phase === "planned") {
+    return { early: true, reason: `Your cut starts on ${energy.profile.startDate}.` };
+  }
+
+  const first = weighIns[0], latest = weighIns.at(-1);
+  if (energy.dayCount < LEARN_DAYS || weighIns.length < 6 ||
+      daySpan(first.date, latest.date) < 10 || daySpan(latest.date, asOfDate) > 3) {
+    return {
+      early: true,
+      reason: "After two weeks on the cut, a forecast needs at least six weigh-ins spanning ten days, including one in the past four calendar days.",
+    };
+  }
+
+  const gap = energy.currentWeight - energy.goalWeight;
+  if (gap <= 0) {
+    return { early: true, reason: "The recent mean is at the goal. Repeated goal-level readings are still needed to confirm maintenance." };
+  }
+
+  // Measure net progress across the cut using the mean dates of the actual
+  // weigh-ins. Keep the starting sample separate from the current trend.
+  const recent = trendWeighIns(weighIns, latest.date);
+  const firstWeek = dateRange(weighIns, first.date, shiftDay(first.date, 6))
+    .filter(log => log.date < recent[0].date);
+  const loss = lossBetween(firstWeek.length >= 3 ? firstWeek : [first], recent);
+  const weeklyLossKg = roundRate(loss);
+  if (loss < MINIMUM_LOSS_RATE) return { stalled: true, weeklyLossKg };
+
+  const weeks = gap / loss;
+  const dateAtWeeks = elapsed => shiftDay(asOfDate, Math.max(1, Math.ceil(elapsed * 7 - 1e-9)));
+  return {
+    goalWeight: energy.goalWeight,
+    kgToGo: roundRate(gap),
+    weeklyLossKg,
+    weeksMid: Math.round(weeks * 10) / 10,
+    dateMid: dateAtWeeks(weeks),
+    dateFast: dateAtWeeks(weeks / 1.25),
+    dateSlow: dateAtWeeks(weeks / 0.75),
+  };
+}
+
+function reviewFor(energy, weighIns, asOfDate) {
+  const loss = weeklyLoss(weighIns, asOfDate, energy.profile.startDate);
   const canMeasure = loss != null;
+  const projection = projectGoal(energy, weighIns, asOfDate);
   const gap = Math.max(0, energy.currentWeight - energy.goalWeight);
   const daysLeft = Math.max(0, daySpan(asOfDate, energy.goalDate));
   const plannedRate =
     (Math.max(0, energy.base - energy.target) * 7) / ENERGY_DENSITY;
   const safeRate = energy.curW * ENGINE_CONST.SAFE_RATE;
-  const fastLimit = safeRate * 1.1;
-  const aboveCeiling = loss > fastLimit;
-  const minimumProjectionRate = 0.1;
   const stats = {
     requiredRateKg: daysLeft ? roundRate((gap * 7) / daysLeft) : null,
     requiredPct: daysLeft
@@ -448,23 +499,23 @@ function reviewFor(energy, logs, asOfDate) {
     actions = [
       "Review the fixed calorie override or profile in Today's Target details.",
     ];
-  } else if (loss < -0.1) {
+  } else if (loss < -MINIMUM_LOSS_RATE) {
     status = "gaining";
     headline = `Recent weight trend is rising ${roundRate(-loss)} kg/week`;
     actions = [
       "Check complete food records and the next calorie review.",
       "Do not add a second calorie cut or punishment step target on top of the displayed budget.",
     ];
-  } else if (aboveCeiling) {
+  } else if (loss > safeRate * 1.1) {
     status = "too_fast";
     headline = "Recent loss is above the planning ceiling";
     actions = [
       "Review food allowance and recovery before another reduction.",
       "The rate includes scale-weight changes, including water; it is not a measurement of fat loss.",
     ];
-  } else if (loss < minimumProjectionRate) {
+  } else if (loss < MINIMUM_LOSS_RATE) {
     status = "too_slow";
-    headline = "Recent weight trend is flat";
+    headline = projection.dateMid ? "Recent weight loss has slowed" : "Recent weight trend is flat";
     actions = [
       "Keep logging food, steps and morning weights so maintenance can be reviewed.",
       "Use Today's calorie target; extra steps with their full food credit preserve the same planned deficit.",
@@ -487,36 +538,10 @@ function reviewFor(energy, logs, asOfDate) {
         : "Review the trend over several weeks rather than one weigh-in.",
     ];
   }
-  let projection;
-  if (energy.phase === "maintenance") projection = { reached: true };
-  else if (canMeasure && gap <= 0) projection = {early:true,reason:"The recent mean is at the goal. Repeated goal-level readings are still needed to confirm maintenance."};
-  else if (!canMeasure) projection = { early: true, reason: actions[0] };
-  else if (loss < minimumProjectionRate)
-    projection = { stalled: true, meanRateKg: roundRate(-loss) };
-  else if (aboveCeiling && (plannedRate < minimumProjectionRate || plannedRate > fastLimit))
-    projection = {
-      early: true,
-      reason:
-        "The recent rate exceeds the planning ceiling. Review it before projecting a goal date.",
-    };
-  else {
-    const weeks = gap / (aboveCeiling ? plannedRate : loss);
-    projection = {
-      goalWeight: energy.goalWeight,
-      kgToGo: roundRate(gap),
-      weeksMid: Math.round(weeks * 10) / 10,
-      dateMid: shiftDay(asOfDate, Math.ceil(weeks * 7)),
-      ...(aboveCeiling ? { basis: "plan" } : {
-        meanRateKg: roundRate(-loss),
-        dateFast: shiftDay(asOfDate, Math.ceil((weeks / 1.25) * 7)),
-        dateSlow: shiftDay(asOfDate, Math.ceil((weeks / 0.75) * 7)),
-      }),
-    };
-  }
   const deadlineStatus = energy.phase !== "cut" ? null
     : !daysLeft ? "passed"
-    : !canMeasure ? "learning"
-    : loss >= (gap * 7) / daysLeft ? "on_pace" : "behind";
+    : projection.early ? "learning"
+    : projection.stalled || projection.dateMid > energy.goalDate ? "behind" : "on_pace";
   return {
     review: { ...stats, status, headline, actions, deadlineStatus, learning: !canMeasure },
     projection,
@@ -703,7 +728,7 @@ function adaptiveAt(profile, rawLogs, asOfDate, cutIntel, workoutHistory, replay
   energy.anchor=anchor;
   energy.strengthSignal=reports.filter(r=>Number(r.weekKey)===Math.floor(elapsed/7)).at(-1)?.signal??null;
   energy.muscleRisk = risk;
-  return { ...energy, ...reviewFor(energy, scoped, asOfDate) };
+  return { ...energy, ...reviewFor(energy, evidence.accepted, asOfDate) };
 }
 
 export function getPlanForDate({
