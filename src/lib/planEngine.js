@@ -23,6 +23,7 @@ import {
   reviewFields,
   withinCalorieTarget,
   bodyFatGoalWeight,
+  goalContextKey,
 } from "./modelInputs.js";
 import { daySpan, shiftDay, today } from "./calendar.js";
 
@@ -31,7 +32,7 @@ export { daySpan, shiftDay, today } from "./calendar.js";
 
 export const STEP_KCAL_PER_1000 = 40;
 export const ENERGY_DENSITY = 7700;
-export const MODEL_VERSION = 9;
+export const MODEL_VERSION = 10;
 const MINIMUM_LOSS_RATE = 0.1;
 const finite = (x) =>
   (typeof x === "number" || (typeof x === "string" && x.trim() !== "")) &&
@@ -398,7 +399,7 @@ function weeklyFoodPlan({ setup, logs, asOfDate, reviewDate, floor, formulaFor, 
         ? captured.log.steps - s.stepCredit * 1000 / STEP_KCAL_PER_1000 : setup.stepGoal);
       const shift = stepCalories(setup.stepGoal - oldSteps);
       const savedTarget = Math.max(floor, Math.round(Number(s.target) + shift));
-      const saved = [7, 8, MODEL_VERSION].includes(Number(s.modelVersion)) && s.foodReview?.date === decision.date &&
+      const saved = [7, 8, 9, MODEL_VERSION].includes(Number(s.modelVersion)) && s.foodReview?.date === decision.date &&
         finite(s.foodReview.previousTarget) && finite(s.foodReview.suggestedTarget) ? s.foodReview : null;
       decision = saved ? { ...saved, previousTarget:Number(saved.previousTarget) + shift, target:savedTarget,
         suggestedTarget:Number(saved.suggestedTarget) + shift } : { ...decision, target:savedTarget, previousTarget:savedTarget,
@@ -572,13 +573,32 @@ function anchorAt(setup, cutIntel, asOfDate) {
     : { date:setup.startDate, weight:setup.startWeight, bf:setup.startBF };
 }
 
+function anchorGoalSelection(anchor, contextKey) {
+  const goal = anchor.goal;
+  if (goal?.contextKey !== contextKey) return null;
+  if (goal.source === 'body_fat' && numeric(goal.bf) >= 3 && numeric(goal.bf) <= 60) return goal;
+  if (goal.source === 'scale' && numeric(goal.weight) >= 35 && numeric(goal.weight) <= 350) return goal;
+  return null;
+}
+
 function profileAt(profile, cutIntel, asOfDate) {
   const setup = { ...profile };
   for (const key of ['goalChangedAt', 'calibrationSince', 'foodPlanSince']) {
     if (setup[key] > asOfDate) setup[key] = null;
   }
+  const anchor = anchorAt(setup, cutIntel, asOfDate);
+  // Saving a re-anchor explicitly selects the goal to use, including profiles
+  // whose older auto-filled weight was saved as a scale goal. Later profile
+  // goal edits invalidate that selection, even when made on the same date.
+  const selection = anchorGoalSelection(anchor, goalContextKey(profile));
+  if (selection?.source === 'body_fat') {
+    setup.goalSource = 'starting_body_fat';
+    setup.goalBF = numeric(selection.bf);
+  } else if (selection?.source === 'scale') {
+    setup.goalSource = 'scale';
+    setup.goalWeight = numeric(selection.weight);
+  }
   if (setup.goalSource === 'starting_body_fat') {
-    const anchor = anchorAt(setup, cutIntel, asOfDate);
     const goal = bodyFatGoalWeight(anchor.weight, anchor.bf, setup.goalBF);
     if (goal != null && goal >= 35 && goal <= 350) {
       setup.goalWeight = goal;
@@ -587,6 +607,10 @@ function profileAt(profile, cutIntel, asOfDate) {
       for (const key of ['goalChangedAt', 'foodPlanSince']) {
         setup[key] = [setup[key], anchor.date].filter(validDate).sort().at(-1);
       }
+    }
+  } else if (selection?.source === 'scale' && (profile.goalSource !== 'scale' || setup.goalWeight !== profile.goalWeight)) {
+    for (const key of ['goalChangedAt', 'foodPlanSince']) {
+      setup[key] = [setup[key], anchor.date].filter(validDate).sort().at(-1);
     }
   }
   return setup;
@@ -686,10 +710,14 @@ function adaptiveAt(profile, rawLogs, asOfDate, cutIntel, workoutHistory, replay
   const stepPlan = getDynamicStepGoal(setup, scoped, cutIntel?.stepGoal);
   const stepGoal = stepPlan.goal;
   const latestWeighIn = evidence.accepted.at(-1);
+  const anchor = anchorAt(setup, cutIntel, asOfDate);
+  const goalKey = goalContextKey(checked.value);
   const energy = {
     valid: true,
     modelVersion: MODEL_VERSION,
     profile: setup,
+    goalContextKey: goalKey,
+    anchorGoalActive: anchorGoalSelection(anchor, goalKey) != null,
     records: scoped,
     inputIssues: [...normalized.errors, ...normalized.value.filter(l => l.recordNeedsReview)
       .map(l => `${l.date}: saved versions disagree; review and confirm this day in Today.`)],
@@ -734,7 +762,6 @@ function adaptiveAt(profile, rawLogs, asOfDate, cutIntel, workoutHistory, replay
     dayCount: asOfDate < startDate ? 0 : elapsed + 1,
     daysLeft: Math.max(0, daySpan(asOfDate, goalDate)),
   };
-  const anchor = anchorAt(setup, cutIntel, asOfDate);
   const risk = strengthAt(reports, workouts, scoped, asOfDate);
   const signal = [...reports].sort((a,b)=>a.recordedAt.localeCompare(b.recordedAt)).at(-1)?.signal??null;
   energy.bodyComp = inferBodyComp({

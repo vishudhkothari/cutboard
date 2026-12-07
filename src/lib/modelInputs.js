@@ -24,6 +24,11 @@ export function bodyFatGoalWeight(weight, bf, goalBF) {
   return Math.round(w * (1 - fat / 100) / (1 - goal / 100) * 10) / 10;
 }
 
+export function goalContextKey(profile) {
+  return JSON.stringify([profile.startDate, profile.startWeight, profile.startBF, profile.goalWeight,
+    profile.goalBF, profile.goalSource, profile.goalChangedAt ?? null, profile.goalRevision ?? null]);
+}
+
 // Saved values are authoritative. The retired completion switches must not
 // veto a real log, including older records whose switches were left false.
 export const reviewFields = (log) => log?.recordNeedsReview
@@ -88,6 +93,10 @@ export function normalizeProfile(raw) {
   if (!between(value.goalBF, 3, 60)) value.goalBF = null;
   value.goalWeight = numeric(raw.goalWeight);
   value.goalSource = "scale";
+  // A BF goal can retain a saved fallback weight when the original BF was
+  // unknown. A trusted re-anchor supplies composition in the planner.
+  if (raw.goalSource === "starting_body_fat" && value.goalBF != null && between(value.goalWeight, 35, 350))
+    value.goalSource = "starting_body_fat";
   if (
     (optional(raw.goalWeight) || raw.goalSource === "starting_body_fat") &&
     value.startBF != null &&

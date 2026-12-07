@@ -229,7 +229,7 @@ export default function AccountWorkspace({ session }) {
     }
   }, [snapshotRevision, byDate, liveDate, adaptive, currentPlan.eatTarget, saveLog])
 
-  const saveSetup = async raw => {
+  const saveSetup = async (raw, { goalEdited = false } = {}) => {
     if (!available() || savingProfile.current) return false
     const reviewed = { ...raw }
     for (const key of ['profileNeedsReview', 'profileReviewIssues', 'profileConflicts', 'profileImportedValues']) delete reviewed[key]
@@ -241,10 +241,11 @@ export default function AccountWorkspace({ session }) {
     const changed = keys => keys.some(key => value[key] !== previous?.[key])
     const date = today(value.timeZone)
     if (setup && changed(['age', 'height', 'sex', 'activity'])) value.calibrationSince = date
-    if (setup && changed(['startDate', 'startWeight', 'goalWeight', 'goalBF', 'goalSource', 'age', 'height', 'sex', 'activity', 'manualCalTarget', 'cutLength'])) value.foodPlanSince = date
-    if (setup && changed(['startDate', 'startWeight', 'goalWeight', 'goalBF', 'goalSource'])) {
+    if (setup && (goalEdited || changed(['startDate', 'startWeight', 'goalWeight', 'goalBF', 'goalSource', 'age', 'height', 'sex', 'activity', 'manualCalTarget', 'cutLength']))) value.foodPlanSince = date
+    if (setup && (goalEdited || changed(['startDate', 'startWeight', 'goalWeight', 'goalBF', 'goalSource']))) {
       delete value.maintenanceSince
       value.goalChangedAt = date
+      value.goalRevision = new Date().toISOString()
     }
     savingProfile.current = true
     coreRequest.current++
@@ -390,7 +391,7 @@ export default function AccountWorkspace({ session }) {
 
   return <div style={{ background: C.bg, minHeight: '100vh', fontFamily: F.body, color: C.text, paddingBottom: mobile ? 'calc(74px + env(safe-area-inset-bottom, 0px))' : undefined }}>
     {showSettings ? <ProfileSettings issues={adaptive.inputIssues} saveError={issue} userEmail={session.user.email}
-      onSave={saveSetup} existing={setup} anchor={cutIntel?.anchor || cutIntel?.anchorHistory?.length ? adaptive.anchor : null} buildId={buildId} onCancel={settings && adaptive.valid ? () => { setSettings(false); setActionError('') } : null}
+      onSave={saveSetup} existing={setup} anchor={cutIntel?.anchor || cutIntel?.anchorHistory?.length ? adaptive.anchor : null} activeGoal={adaptive.valid ? adaptive : null} buildId={buildId} onCancel={settings && adaptive.valid ? () => { setSettings(false); setActionError('') } : null}
       onLogout={DEMO ? null : logout} onExport={exportData} onReset={resetAllData} /> : <>
       <Header dayCount={adaptive.dayCount} daysLeft={adaptive.daysLeft} cutLength={displaySetup.cutLength} phase={adaptive.phase}
         latestWeight={adaptive.latestWeight} goalWeight={adaptive.goalWeight} streak={streaks.logging} buildId={buildId}

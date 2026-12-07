@@ -14,19 +14,25 @@ const ACTIVITY = [
   { id: 'extra',  label: 'Athlete — 2x/day or physical job',      mult: 1.75  },
 ]
 
-export default function ProfileSettings({ issues=[], saveError, userEmail, onSave, existing, anchor, onCancel, onLogout, onReset, onExport, buildId }) {
+export default function ProfileSettings({ issues=[], saveError, userEmail, onSave, existing, anchor, activeGoal, onCancel, onLogout, onReset, onExport, buildId }) {
   const zone = existing ? accountTimeZone(existing) : Intl.DateTimeFormat().resolvedOptions().timeZone
   const [saving, setSaving] = useState(false)
+  const [goalEdited, setGoalEdited] = useState(false)
+  const selectedGoal = activeGoal?.profile ?? existing
   const [f, setF] = useState({
     ...existing,
+    goalSource: selectedGoal?.goalSource,
     name: existing?.name ?? userEmail?.split('@')[0] ?? '', age: existing?.age ?? '', height: existing?.height ?? '',
     sex: existing?.sex ?? 'male', activity: existing?.activity ?? 'mod',
-    startWeight: existing?.startWeight ?? '', startBF: existing?.startBF ?? '', goalBF: existing?.goalBF ?? 12, goalWeight: existing?.goalSource === 'starting_body_fat' ? '' : existing?.goalWeight ?? '',
+    startWeight: existing?.startWeight ?? '', startBF: existing?.startBF ?? '', goalBF: selectedGoal?.goalBF ?? 12, goalWeight: selectedGoal?.goalSource === 'starting_body_fat' ? '' : selectedGoal?.goalWeight ?? '',
     timeZone: zone,
     startDate: existing?.startDate ?? today(zone), cutLength: existing?.cutLength ?? 60, stepGoal: existing?.stepGoal ?? 10000, userMaxStepBudget: existing?.userMaxStepBudget ?? ENGINE_CONST.DEFAULT_MAX_STEP_BUDGET,
     manualCalTarget: existing?.manualCalTarget ?? '',
   })
-  const set = (k, v) => setF(p => ({ ...p, [k]: v, ...(k === 'goalWeight' ? { goalSource:v === '' ? 'starting_body_fat' : 'scale' } : {}) }))
+  const set = (k, v) => {
+    if (['goalWeight', 'goalBF', 'startWeight', 'startBF', 'startDate'].includes(k)) setGoalEdited(true)
+    setF(p => ({ ...p, [k]: v, ...(k === 'goalWeight' ? { goalSource:v === '' ? 'starting_body_fat' : 'scale' } : {}) }))
+  }
   const goalAnchor = !f.goalWeight && anchor?.date >= f.startDate ? anchor : { weight:f.startWeight, bf:f.startBF }
   const lbm = goalAnchor.weight && goalAnchor.bf ? goalAnchor.weight * (1 - goalAnchor.bf / 100) : null
   const goalW = +f.goalWeight || bodyFatGoalWeight(goalAnchor.weight, goalAnchor.bf, f.goalBF)
@@ -90,7 +96,17 @@ export default function ProfileSettings({ issues=[], saveError, userEmail, onSav
           <div style={{ display: 'flex', gap: 12 }}>
             <button disabled={saving} style={{ ...btn(true), flex: 1, fontSize: 15, padding: '13px 0' }} onClick={async () => {
               setSaving(true)
-              try { await onSave(f) } finally { setSaving(false) }
+              try {
+                const next = { ...f }
+                if (activeGoal?.anchorGoalActive && !goalEdited) {
+                  // Editing name, calories or activity must retain the saved
+                  // anchor selection instead of converting its displayed goal.
+                  for (const key of ['goalWeight', 'goalBF', 'goalSource']) next[key] = existing?.[key]
+                } else if (f.goalSource === 'starting_body_fat' && f.goalWeight === '' && !f.startBF) {
+                  next.goalWeight = existing?.goalWeight ?? goalW
+                }
+                await onSave(next, { goalEdited })
+              } finally { setSaving(false) }
             }}>{saving ? 'Saving…' : existing ? 'Save Changes' : 'Start My Cut'}</button>
             {existing && onCancel && <button style={btn()} onClick={onCancel}>Cancel</button>}
             {!onCancel && onLogout && <button style={btn()} onClick={onLogout}>Sign Out</button>}

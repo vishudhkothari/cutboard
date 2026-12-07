@@ -29,10 +29,11 @@ export default function CutIQTab({ setup, allLogs, adaptiveTDEE, asOfDate, cutDa
   // App (single source of truth: the anchor also drives the goal and Progress)
   const mobile = useIsMobile()
   const [editAnchor, setEditAnchor] = useState(false)
-  const [anchorForm, setAnchorForm] = useState({ weight:'', bf:'' })
+  const [anchorForm, setAnchorForm] = useState({ weight:'', bf:'', goalBF:'' })
   const [savingAnchor, setSavingAnchor] = useState(false)
   const [anchorSaved, setAnchorSaved] = useState(false)
   const [anchorError, setAnchorError] = useState('')
+  const [recalculateGoal, setRecalculateGoal] = useState(false)
 
   const save = next => onSaveCutData?.(next)
 
@@ -75,7 +76,11 @@ export default function CutIQTab({ setup, allLogs, adaptiveTDEE, asOfDate, cutDa
 
   const bodyFatGoal = setup.goalSource === 'starting_body_fat'
   const goalLabel = bodyFatGoal ? `${+adaptiveTDEE.goalWeight} kg (${setup.goalBF}% body fat)` : `${+setup.goalWeight} kg`
-  const newGoalWeight = bodyFatGoal ? bodyFatGoalWeight(anchorForm.weight, anchorForm.bf, setup.goalBF) : null
+  const hasGoalBF = setup.goalBF != null && setup.goalBF >= 3 && setup.goalBF <= 60
+  const goalBFForAnchor = hasGoalBF ? setup.goalBF : anchorForm.goalBF === '' ? null : +anchorForm.goalBF
+  const newGoalWeight = recalculateGoal ? bodyFatGoalWeight(anchorForm.weight, anchorForm.bf, goalBFForAnchor) : null
+  const remainingKg = Math.max(0, curWeight - adaptiveTDEE.goalWeight)
+  const newRemainingKg = newGoalWeight == null ? null : Math.max(0, curWeight - newGoalWeight)
   const saveAnchor = async event => {
     event.preventDefault()
     if (savingAnchor) return
@@ -90,7 +95,10 @@ export default function CutIQTab({ setup, allLogs, adaptiveTDEE, asOfDate, cutDa
     }
     setSavingAnchor(true)
     try {
-      const anchor = { date:asOfDate, weight:+anchorForm.weight, bf:+anchorForm.bf }
+      const goal = recalculateGoal
+        ? { source:'body_fat', bf:goalBFForAnchor, contextKey:adaptiveTDEE.goalContextKey }
+        : { source:'scale', weight:adaptiveTDEE.goalWeight, contextKey:adaptiveTDEE.goalContextKey }
+      const anchor = { date:asOfDate, weight:+anchorForm.weight, bf:+anchorForm.bf, goal }
       const saved = await save(current => ({
         ...current, anchor,
         anchorHistory: [...new Map([...(Array.isArray(current.anchorHistory) ? current.anchorHistory : []), current.anchor, anchor]
@@ -312,13 +320,18 @@ export default function CutIQTab({ setup, allLogs, adaptiveTDEE, asOfDate, cutDa
       <details style={card()}>
         <summary style={{fontFamily:F.head,fontWeight:700,fontSize:15,cursor:'pointer'}}>Body Composition</summary>
         <div style={{ display:'flex', justifyContent:'flex-end', alignItems:'center', margin:'14px 0' }}>
-          <button style={btn(false,true)} onClick={()=>{ setAnchorForm({ weight:curWeight?.toFixed(1)||'', bf:'' }); setAnchorSaved(false); setAnchorError(''); setEditAnchor(true) }}>Re-anchor</button>
+          <button style={btn(false,true)} onClick={()=>{ setAnchorForm({ weight:curWeight?.toFixed(1)||'', bf:'', goalBF:setup.goalBF == null ? '' : String(setup.goalBF) }); setRecalculateGoal(true); setAnchorSaved(false); setAnchorError(''); setEditAnchor(true) }}>Re-anchor</button>
         </div>
         {adaptiveTDEE.anchor?.bf != null && <div style={{ fontSize:12, color:C.textSub, lineHeight:1.5, marginBottom:12 }}>
           Anchor: {fmtD(adaptiveTDEE.anchor.date)} · {adaptiveTDEE.anchor.weight} kg at {adaptiveTDEE.anchor.bf}% body fat.
           {' '}Goal weight: {adaptiveTDEE.goalWeight.toFixed(1)} kg{bodyFatGoal ? ` for ${setup.goalBF}% body fat.` : '.'}
         </div>}
-        {anchorSaved && <div role="status" style={{ fontSize:12, color:C.teal, marginBottom:12 }}>Anchor saved.{bodyFatGoal ? ' Goal weight, projection and adaptive calorie plan recalculated.' : ' Body composition reset.'}</div>}
+        {anchorSaved && <div role="status" style={{ fontSize:12, color:C.teal, marginBottom:12 }}>
+          Anchor saved. Remaining loss: {remainingKg.toFixed(2)} kg.
+          {recalculateGoal ? ' Goal weight and projection recalculated.' : ' Keeping your fixed weight goal.'}
+          {' '}Food target: {adaptiveTDEE.target} kcal at usual steps.
+          {adaptiveTDEE.isManual ? ' Your manual override stays fixed.' : adaptiveTDEE.atDeficitLimit ? ' The current deficit limit applies.' : ''}
+        </div>}
         {bodyComp ? (
           <>
             <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:10, marginBottom:12 }}>
@@ -350,14 +363,26 @@ export default function CutIQTab({ setup, allLogs, adaptiveTDEE, asOfDate, cutDa
               <div><label htmlFor="anchor-weight" style={LBL}>Weight (kg)</label><input id="anchor-weight" style={inp()} type="number" inputMode="decimal" step="0.1" min="35" max="350" required value={anchorForm.weight} onChange={e=>setAnchorForm(p=>({...p,weight:e.target.value}))} /></div>
               <div><label htmlFor="anchor-bf" style={LBL}>Body fat %</label><input id="anchor-bf" style={inp()} type="number" inputMode="decimal" step="0.1" min="3" max="65" required value={anchorForm.bf} placeholder="e.g. 19" onChange={e=>setAnchorForm(p=>({...p,bf:e.target.value}))} /></div>
             </div>
+            <label style={{ display:'flex', alignItems:'center', gap:8, fontSize:12, color:C.text, marginBottom:10 }}>
+              <input type="checkbox" style={{ appearance:'auto', WebkitAppearance:'checkbox', width:16, height:16, flexShrink:0, accentColor:C.accent }} checked={recalculateGoal} onChange={event => setRecalculateGoal(event.target.checked)} />
+              {hasGoalBF ? `Recalculate goal weight for ${setup.goalBF}% body fat` : 'Recalculate goal weight from body fat'}
+            </label>
+            {!hasGoalBF && recalculateGoal && <div style={{ marginBottom:12 }}>
+              <label htmlFor="anchor-goal-bf" style={LBL}>Goal body fat %</label>
+              <input id="anchor-goal-bf" style={inp()} type="number" inputMode="decimal" step="0.1" min="3" max="60" required value={anchorForm.goalBF} onChange={event => setAnchorForm(previous => ({ ...previous, goalBF:event.target.value }))} />
+              <div style={{ fontSize:12, color:C.textSub, marginTop:6 }}>A target body-fat percentage is needed to calculate a new goal weight.</div>
+            </div>}
             <div style={{ fontSize:12, color:C.textSub, lineHeight:1.5, marginBottom:12 }}>
-              {bodyFatGoal ? newGoalWeight != null
-                ? `New goal: ${newGoalWeight.toFixed(1)} kg for ${setup.goalBF}% body fat. Saving recalculates kilograms remaining, the goal projection and adaptive food target.`
-                : `Enter your measurements to recalculate the weight needed for ${setup.goalBF}% body fat.`
-                : `Your fixed ${adaptiveTDEE.goalWeight.toFixed(1)} kg goal stays the same. To use a body-fat goal, clear Target Scale Weight in Settings.`}
+              {recalculateGoal ? newGoalWeight != null
+                ? `New goal: ${newGoalWeight.toFixed(1)} kg for ${goalBFForAnchor}% body fat. Saving recalculates kilograms remaining, the goal projection and adaptive food target.`
+                : 'Enter your measurements and goal body fat to calculate the new weight goal.'
+                : `Keeping your ${adaptiveTDEE.goalWeight.toFixed(1)} kg weight goal. Select the option above to recalculate it from body fat.`}
               {' '}Fat and lean loss restart from this anchor.
               {adaptiveTDEE.isManual && ' Your manual calorie target stays fixed until you choose the adaptive target.'}
             </div>
+            {newRemainingKg != null && <div style={{ fontSize:13, color:C.teal, marginBottom:12 }}>
+              Remaining loss: {remainingKg.toFixed(2)} kg → {newRemainingKg.toFixed(2)} kg
+            </div>}
             {anchorError && <div role="alert" style={{ color:C.red, fontSize:12, marginBottom:10 }}>{anchorError}</div>}
             <div style={{ display:'flex', gap:8 }}>
               <button type="submit" style={btn(true,true)} disabled={savingAnchor}>{savingAnchor ? 'Saving…' : 'Save Anchor'}</button>

@@ -5,7 +5,7 @@
 - **Today** records food, weight, sleep and steps. Target details shows the fixed override, the activity reference and the last calorie review.
 - **Nutrition** shows intake and adherence, recipes and micronutrient estimates.
 - **Progress** shows consistency, measurements and private photos.
-- **Cut IQ** shows the current pace separately from dated food decisions, plus strength check-ins and body composition. Re-anchoring recalculates a body-fat goal's target weight, forecast and adaptive food plan; explicit scale goals and manual calorie overrides stay fixed.
+- **Cut IQ** shows the current pace separately from dated food decisions, plus strength check-ins and body composition. When a goal BF% is configured, Re-anchor defaults to recalculating target weight, kg remaining, forecast and the adaptive food plan, including profiles with an older saved kg target. The form previews the new kg remaining; uncheck its goal option to keep a fixed weight. Manual calorie overrides stay fixed.
 - **Workout** keeps the live session while you switch tabs. Finish saves it to account history.
 
 The model credits 40 kcal per 1,000 additional steps above the usual baseline, subject to the intake floor. It starts its first review on the 14th distinct logged date. Accepted calorie estimates also require sufficient matched food, movement and weigh-ins. See [the model and evidence](docs/MODEL.md).

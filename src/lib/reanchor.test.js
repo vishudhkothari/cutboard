@@ -130,3 +130,80 @@ test('a new BF goal cannot use pre-anchor readings to declare maintenance immedi
   assert.equal(model.phase, 'cut');
   assert.equal(model.reachedDate, null);
 });
+
+test('saved kg profiles reproduce 18.7 to 17.5 BF with 5.49 kg left, and an explicit anchor goal fixes that readout', () => {
+  const savedProfile = { ...profile, startWeight:78.1, goalWeight:66.6, goalSource:'scale' };
+  const records = Array.from({ length:43 }, (_, i) => ({ date:shiftDay(profile.startDate, i),
+    weight:i < 36 ? 78.1 - (78.1 - 72.09) * i / 36 : 72.09, steps:10000, meals:[{ cals:2000 }] }));
+  const oldAnchor = { date, weight:72.1, bf:18.7 };
+  const before = getAdaptiveTDEE(savedProfile, records, date, { anchor:oldAnchor });
+  const originalSave = getAdaptiveTDEE(savedProfile, records, date, { anchor:{ ...oldAnchor, bf:17.5 } });
+  assert.equal(before.projection.kgToGo, 5.49);
+  assert.equal(originalSave.currentBF, 17.5);
+  assert.equal(originalSave.projection.kgToGo, 5.49, 'a saved scale goal reproduced the reported no-op');
+  const newAnchor = { ...oldAnchor, bf:17.5,
+    goal:{ source:'body_fat', bf:12, contextKey:before.goalContextKey } };
+  const after = getAdaptiveTDEE(savedProfile, records, date, { anchor:newAnchor });
+  assert.equal(after.goalWeight, 67.6);
+  assert.equal(after.projection.kgToGo, 4.49);
+  assert.equal(after.review.goalWeight, 67.6);
+  assert.equal(after.profile.goalSource, 'starting_body_fat');
+  assert.equal(after.anchorGoalActive, true);
+  assert.ok(after.projection.dateMid < before.projection.dateMid);
+  assert.equal(after.base, before.base);
+  const plan = getPlanForDate({ setup:savedProfile, logs:records, date, cutIntel:{ anchor:newAnchor } });
+  assert.equal(plan.energy.goalWeight, 67.6);
+  assert.equal(plan.energy.currentBF, 17.5);
+  assert.equal(plan.energy.target, after.target);
+  const manual = getAdaptiveTDEE({ ...savedProfile, manualCalTarget:2000 }, records, date, { anchor:newAnchor });
+  assert.equal(manual.projection.kgToGo, 4.49);
+  assert.equal(manual.target, 2000);
+});
+
+test('an anchor goal survives unrelated saves but a later explicit goal edit overrides it on the same date', () => {
+  const savedProfile = normalizeProfile({ ...profile, goalWeight:76.7, goalSource:'scale' }).value;
+  const initial = getAdaptiveTDEE(savedProfile, logs, date);
+  const intel = { anchor:{ ...anchor, goal:{ source:'body_fat', bf:12, contextKey:initial.goalContextKey } } };
+  const editedName = normalizeProfile({ ...savedProfile, name:'Updated name' }).value;
+  assert.equal(getAdaptiveTDEE(editedName, logs, date, intel).goalWeight, 82.9);
+  const changed = { ...savedProfile, goalWeight:79, goalChangedAt:date, goalRevision:`${date}T12:00:00Z` };
+  const later = getAdaptiveTDEE(changed, logs, date, intel);
+  assert.equal(later.goalWeight, 79);
+  assert.equal(later.anchorGoalActive, false);
+  const sameKg = { ...savedProfile, goalRevision:`${date}T12:00:01Z` };
+  assert.equal(getAdaptiveTDEE(sameKg, logs, date, intel).goalWeight, 76.7);
+});
+
+test('re-anchor can explicitly keep a fixed weight even when the original profile used a BF goal', () => {
+  const initial = getAdaptiveTDEE(profile, logs, date);
+  const intel = { anchor:{ ...anchor, goal:{ source:'scale', weight:76.7, contextKey:initial.goalContextKey } } };
+  const model = getAdaptiveTDEE(profile, logs, date, intel);
+  assert.equal(model.goalWeight, 76.7);
+  assert.equal(model.profile.goalSource, 'scale');
+  assert.equal(model.currentBF, 15);
+  assert.equal(model.anchorGoalActive, true);
+});
+
+test('a BF goal selected from an anchor supports profiles with unknown starting BF', () => {
+  const savedProfile = { ...profile, startBF:null, goalWeight:79, goalSource:'scale' };
+  const before = getAdaptiveTDEE(savedProfile, logs, date);
+  const intel = { anchor:{ ...anchor, goal:{ source:'body_fat', bf:12, contextKey:before.goalContextKey } } };
+  assert.equal(getAdaptiveTDEE(savedProfile, logs, date, intel).goalWeight, 82.9);
+  const normalized = normalizeProfile({ ...savedProfile, goalSource:'starting_body_fat' });
+  assert.deepEqual(normalized.errors, []);
+  assert.equal(normalized.value.goalSource, 'starting_body_fat');
+  assert.equal(getAdaptiveTDEE(normalized.value, logs, date, intel).goalWeight, 82.9);
+});
+
+test('keeping an existing fixed kg goal holds its food plan and malformed goal selections are ignored', () => {
+  const savedProfile = { ...profile, goalWeight:79, goalSource:'scale' };
+  const before = getAdaptiveTDEE(savedProfile, logs, date);
+  for (const goal of [{ source:'scale', weight:79 }, { source:'scale', weight:null },
+    { source:'body_fat', bf:null }, { source:'unknown' }]) {
+    const intel = { anchor:{ ...anchor, goal:{ ...goal, contextKey:before.goalContextKey } } };
+    const model = getAdaptiveTDEE(savedProfile, logs, date, intel);
+    assert.equal(model.goalWeight, 79);
+    assert.equal(model.target, before.target);
+    assert.deepEqual(model.projection, before.projection);
+  }
+});
