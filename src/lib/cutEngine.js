@@ -259,21 +259,19 @@ export function objectiveE1rmTrend(workouts = [], asOfDate = null, weighIns = []
    anchor = { date, weight, bf }  (your honest visual/Realme re-anchor)
    Re-anchors completely reset the model from that point. */
 export function inferBodyComp({ logs, anchor, strengthSignal, startDate }) {
-  const trend = trendWeight(logs)
-  const trendNow = trend.length ? trend[trend.length - 1].trend : null
-  if (!anchor || trendNow == null || anchor.bf == null || !Number.isFinite(+anchor.bf) || +anchor.bf <= 0 || +anchor.bf >= 70) return null
-
-  const anchorTrend = (() => {
-    // trend weight closest to (>=) anchor date
-    const at = trend.find(x => x.date >= anchor.date) || trend[trend.length - 1]
-    return at ? at.trend : anchor.weight
-  })()
-
-  const massLost = anchorTrend - trendNow            // kg lost since anchor (positive)
+  const modelStart = anchor?.date || startDate
+  if (!validDate(modelStart) || !anchor || !Number.isFinite(+anchor.weight) || +anchor.weight < 35 || +anchor.weight > 350 || anchor.bf == null || !Number.isFinite(+anchor.bf) || +anchor.bf < 3 || +anchor.bf > 65) return null
+  // Seed a fresh trend with the trusted anchor. Older readings and a different
+  // same-day scale reading cannot dilute the percentage the user just saved.
+  const trend = trendWeight([
+    { date: modelStart, weight: +anchor.weight },
+    ...logs.filter(log => validDate(log?.date) && log.date > modelStart),
+  ])
+  const trendNow = trend[trend.length - 1].trend
+  const massLost = +anchor.weight - trendNow        // kg lost since anchor (positive)
   // A re-anchor starts a new composition model. Use the latest observed
   // weigh-in as the model's as-of date so opening the app later cannot change
   // the result without new evidence.
-  const modelStart = anchor.date || startDate
   const modelEnd = trend[trend.length - 1].date
   const weeksIn = modelStart && modelEnd
     ? Math.max(0, _daySpan(modelStart, modelEnd) / 7)

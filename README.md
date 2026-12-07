@@ -5,7 +5,7 @@
 - **Today** records food, weight, sleep and steps. Target details shows the fixed override, the activity reference and the last calorie review.
 - **Nutrition** shows intake and adherence, recipes and micronutrient estimates.
 - **Progress** shows consistency, measurements and private photos.
-- **Cut IQ** shows the current pace separately from dated food decisions, plus strength check-ins and body composition.
+- **Cut IQ** shows the current pace separately from dated food decisions, plus strength check-ins and body composition. Re-anchoring recalculates a body-fat goal's target weight, forecast and adaptive food plan; explicit scale goals and manual calorie overrides stay fixed.
 - **Workout** keeps the live session while you switch tabs. Finish saves it to account history.
 
 The model credits 40 kcal per 1,000 additional steps above the usual baseline, subject to the intake floor. It starts its first review on the 14th distinct logged date. Accepted calorie estimates also require sufficient matched food, movement and weigh-ins. See [the model and evidence](docs/MODEL.md).
@@ -28,7 +28,7 @@ npm.cmd run test:e2e
 npm.cmd audit --audit-level=high
 ```
 
-The browser runner builds isolated demo and account fixtures, uses loopback previews and runs all five smoke suites. It defaults to Edge on Windows. Set `BROWSER_CHANNEL=chromium` after installing Chromium with Playwright on other platforms. Fixture requests never use live account data. The [checks workflow](.github/workflows/checks.yml) runs these checks on main and its pull requests. Run the same checks before publishing a build.
+The browser runner builds isolated demo and account fixtures, uses loopback previews and runs all six smoke suites. It defaults to Edge on Windows. Set `BROWSER_CHANNEL=chromium` after installing Chromium with Playwright on other platforms. Fixture requests never use live account data. The [checks workflow](.github/workflows/checks.yml) runs these checks on main and its pull requests. Run the same checks before publishing a build.
 
 ## Supabase setup and upgrade
 

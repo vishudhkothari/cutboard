@@ -115,12 +115,17 @@ const savedSteps = async (steps) =>
   );
 await mkdir("artifacts", { recursive: true });
 try {
+  await page.clock.install();
   await page.goto(process.env.TEST_URL || "http://127.0.0.1:5173");
   await page.getByText("of 2000 kcal", { exact: true }).waitFor();
   const weightInput = page.getByLabel("Weight", { exact: true });
+  // A slow test host must not turn the gap between clear and type into a
+  // deliberate 500 ms pause on an empty field. Resume for the debounce checks.
+  await page.clock.pauseAt(new Date(Date.now() + 1000));
   await weightInput.fill("");
   assert.equal(await weightInput.inputValue(), "");
   await weightInput.pressSequentially("82.", { delay: 60 });
+  await page.clock.resume();
   await page.waitForTimeout(650);
   assert.equal(await weightInput.inputValue(), "82.");
   assert.equal((await stored(`log:${date}`)).weight, 85);

@@ -4,6 +4,7 @@ import { Icon } from '../lib/icons'
 import { ENGINE_CONST } from '../lib/cutEngine'
 import { accountTimeZone, today } from '../lib/calendar'
 import { Comparison } from './RecordComparison'
+import { bodyFatGoalWeight } from '../lib/modelInputs'
 
 const ACTIVITY = [
   { id: 'sed',    label: 'Sedentary — desk job, no exercise',      mult: 1.15  },
@@ -13,22 +14,23 @@ const ACTIVITY = [
   { id: 'extra',  label: 'Athlete — 2x/day or physical job',      mult: 1.75  },
 ]
 
-export default function ProfileSettings({ issues=[], saveError, userEmail, onSave, existing, onCancel, onLogout, onReset, onExport, buildId }) {
+export default function ProfileSettings({ issues=[], saveError, userEmail, onSave, existing, anchor, onCancel, onLogout, onReset, onExport, buildId }) {
   const zone = existing ? accountTimeZone(existing) : Intl.DateTimeFormat().resolvedOptions().timeZone
   const [saving, setSaving] = useState(false)
   const [f, setF] = useState({
     ...existing,
     name: existing?.name ?? userEmail?.split('@')[0] ?? '', age: existing?.age ?? '', height: existing?.height ?? '',
     sex: existing?.sex ?? 'male', activity: existing?.activity ?? 'mod',
-    startWeight: existing?.startWeight ?? '', startBF: existing?.startBF ?? '', goalBF: existing?.goalBF ?? 12, goalWeight: existing?.goalWeight ?? '',
+    startWeight: existing?.startWeight ?? '', startBF: existing?.startBF ?? '', goalBF: existing?.goalBF ?? 12, goalWeight: existing?.goalSource === 'starting_body_fat' ? '' : existing?.goalWeight ?? '',
     timeZone: zone,
     startDate: existing?.startDate ?? today(zone), cutLength: existing?.cutLength ?? 60, stepGoal: existing?.stepGoal ?? 10000, userMaxStepBudget: existing?.userMaxStepBudget ?? ENGINE_CONST.DEFAULT_MAX_STEP_BUDGET,
     manualCalTarget: existing?.manualCalTarget ?? '',
   })
-  const set = (k, v) => setF(p => ({ ...p, [k]: v }))
-  const lbm = f.startWeight && f.startBF ? f.startWeight * (1 - f.startBF / 100) : null
-  const goalW = +f.goalWeight || (lbm && f.goalBF ? Math.round(lbm / (1 - f.goalBF / 100) * 10) / 10 : null)
-  const fatLose = goalW ? Math.round((f.startWeight - goalW) * 10) / 10 : null
+  const set = (k, v) => setF(p => ({ ...p, [k]: v, ...(k === 'goalWeight' ? { goalSource:v === '' ? 'starting_body_fat' : 'scale' } : {}) }))
+  const goalAnchor = !f.goalWeight && anchor?.date >= f.startDate ? anchor : { weight:f.startWeight, bf:f.startBF }
+  const lbm = goalAnchor.weight && goalAnchor.bf ? goalAnchor.weight * (1 - goalAnchor.bf / 100) : null
+  const goalW = +f.goalWeight || bodyFatGoalWeight(goalAnchor.weight, goalAnchor.bf, f.goalBF)
+  const fatLose = goalW ? Math.round((goalAnchor.weight - goalW) * 10) / 10 : null
   const wkRate  = fatLose ? Math.round(fatLose / ((f.cutLength || 60) / 7) * 100) / 100 : null
   return (
     <div style={{ background: C.bg, minHeight: '100vh', fontFamily: F.body, color: C.text, padding: '40px 20px' }}>
@@ -56,7 +58,7 @@ export default function ProfileSettings({ issues=[], saveError, userEmail, onSav
             <div><label style={LBL}>Start Weight (kg)</label><input style={inp()} type="number" inputMode="decimal" step="0.1" value={f.startWeight} placeholder="74.0" onChange={e => set('startWeight', e.target.value)} /></div>
             <div><label style={LBL}>Start Body Fat %</label><input style={inp()} type="number" inputMode="decimal" step="0.1" value={f.startBF} placeholder="20" onChange={e => set('startBF', e.target.value)} /></div>
             <div><label style={LBL}>Goal Body Fat %</label><input style={inp()} type="number" inputMode="decimal" step="0.1" value={f.goalBF} placeholder="12" onChange={e => set('goalBF', e.target.value)} /></div>
-            <div><label style={LBL}>Target Scale Weight (kg)</label><input aria-label="Target Scale Weight (kg)" style={inp()} type="number" inputMode="decimal" step="0.1" value={f.goalWeight} placeholder="Optional" onChange={e => set('goalWeight', e.target.value)} /><div style={{fontSize:11,color:C.textSub,marginTop:6}}>Uses this goal when set; otherwise uses goal body fat.</div></div>
+            <div><label style={LBL}>Target Scale Weight (kg)</label><input aria-label="Target Scale Weight (kg)" style={inp()} type="number" inputMode="decimal" step="0.1" value={f.goalWeight} placeholder="Optional" onChange={e => set('goalWeight', e.target.value)} /><div style={{fontSize:11,color:C.textSub,marginTop:6}}>Uses this goal when set; leave blank to calculate from goal body fat and your latest anchor.</div></div>
           </div>
           {goalW && (
             <div style={card({ background: '#0a1209', borderColor: '#1a2f12', display: 'grid', gridTemplateColumns: 'repeat(2,1fr)', textAlign: 'center', gap: 12 })}>

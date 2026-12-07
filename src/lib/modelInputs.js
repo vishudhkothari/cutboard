@@ -18,6 +18,12 @@ const between = (value, min, max) =>
   value != null && value >= min && value <= max;
 const optional = (value) => value == null || value === "";
 
+export function bodyFatGoalWeight(weight, bf, goalBF) {
+  const w = numeric(weight), fat = numeric(bf), goal = numeric(goalBF);
+  if (!between(w, 35, 350) || !between(fat, 3, 65) || !between(goal, 3, 60)) return null;
+  return Math.round(w * (1 - fat / 100) / (1 - goal / 100) * 10) / 10;
+}
+
 // Saved values are authoritative. The retired completion switches must not
 // veto a real log, including older records whose switches were left false.
 export const reviewFields = (log) => log?.recordNeedsReview
@@ -83,20 +89,15 @@ export function normalizeProfile(raw) {
   value.goalWeight = numeric(raw.goalWeight);
   value.goalSource = "scale";
   if (
-    optional(raw.goalWeight) &&
+    (optional(raw.goalWeight) || raw.goalSource === "starting_body_fat") &&
     value.startBF != null &&
     value.goalBF != null &&
     value.goalBF < value.startBF &&
     value.startWeight != null
   ) {
-    // Starting composition defines one fixed fallback goal. Daily modeled lean
-    // loss and strength reports must never silently move that goal.
-    value.goalWeight =
-      Math.round(
-        ((value.startWeight * (1 - value.startBF / 100)) /
-          (1 - value.goalBF / 100)) *
-          10,
-      ) / 10;
+    // Preserve the goal's source when saving a normalized profile. Only an
+    // explicit re-anchor may replace the starting composition in the planner.
+    value.goalWeight = bodyFatGoalWeight(value.startWeight, value.startBF, value.goalBF);
     value.goalSource = "starting_body_fat";
   }
   if (

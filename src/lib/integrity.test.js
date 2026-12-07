@@ -8,12 +8,14 @@ const date="2026-11-12";
 const profile={age:27,height:178,sex:"male",activity:"mod",startWeight:90,startBF:25,goalBF:12,startDate:"2026-10-01",cutLength:90,stepGoal:10000};
 const log=(i,fields={})=>({date:shiftDay(profile.startDate,i),weight:90-i*.1,steps:10000,meals:[{name:"Lunch",cals:2000}],foodComplete:true,activityComplete:true,...fields});
 
-test("starting-composition fallback is a fixed scale goal across weights, anchors and strength reports",()=>{
+test("body-fat goal stays fixed between explicit anchors and recalculates on re-anchor",()=>{
   const logs=Array.from({length:43},(_,i)=>log(i));
   const first=getAdaptiveTDEE(profile,[],profile.startDate);
+  const observed=getAdaptiveTDEE(profile,logs,date,{strengthReports:[{recordedAt:date,weekKey:6,signal:"down"}]});
   const later=getAdaptiveTDEE(profile,logs,date,{anchor:{date,weight:85.8,bf:15},strengthReports:[{recordedAt:date,weekKey:6,signal:"down"}]});
   assert.equal(first.goalWeight,76.7);
-  assert.equal(later.goalWeight,first.goalWeight);
+  assert.equal(observed.goalWeight,first.goalWeight);
+  assert.equal(later.goalWeight,82.9);
   assert.equal(later.review.goalWeight,later.goalWeight);
   assert.equal(later.projection.goalWeight,later.goalWeight);
   assert.equal(profile.goalWeight,undefined,"read-only normalization cannot rewrite stored settings");

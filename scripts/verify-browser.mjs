@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { build, preview } from 'vite'
 
 const variants = [
-  { demo: '1', directory: 'demo', scripts: ['browser-smoke', 'consistency-smoke'] },
+  { demo: '1', directory: 'demo', scripts: ['browser-smoke', 'consistency-smoke', 'reanchor-smoke'] },
   { demo: '0', directory: 'account', scripts: ['cloud-smoke', 'account-smoke', 'reliability-smoke'] },
 ]
 

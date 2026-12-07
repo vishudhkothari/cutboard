@@ -7,6 +7,7 @@ import {
   proteinTargetForWeight,
 } from './lib/cutEngine'
 import { hasSteps, weeklyTrendWeight } from './lib/planEngine'
+import { bodyFatGoalWeight } from './lib/modelInputs'
 
 import { daySpan, fmtDate, shiftDay as addDays } from './lib/calendar'
 
@@ -25,10 +26,13 @@ const STRENGTH_OPTS = [
 
 export default function CutIQTab({ setup, allLogs, adaptiveTDEE, asOfDate, cutData, onSaveCutData }) {
   // cutData = { anchor, strengthSignal, strengthWeek } — owned by
-  // App (single source of truth: the anchor also drives Header/Progress)
+  // App (single source of truth: the anchor also drives the goal and Progress)
   const mobile = useIsMobile()
   const [editAnchor, setEditAnchor] = useState(false)
   const [anchorForm, setAnchorForm] = useState({ weight:'', bf:'' })
+  const [savingAnchor, setSavingAnchor] = useState(false)
+  const [anchorSaved, setAnchorSaved] = useState(false)
+  const [anchorError, setAnchorError] = useState('')
 
   const save = next => onSaveCutData?.(next)
 
@@ -69,7 +73,32 @@ export default function CutIQTab({ setup, allLogs, adaptiveTDEE, asOfDate, cutDa
 
   if (!setup) return <div style={{ textAlign:'center', padding:'60px 0', color:C.textSub }}>Complete setup first</div>
 
-  const goalLabel = setup.goalWeight ? `${+setup.goalWeight} kg` : `${setup.goalBF}% body fat`
+  const bodyFatGoal = setup.goalSource === 'starting_body_fat'
+  const goalLabel = bodyFatGoal ? `${+adaptiveTDEE.goalWeight} kg (${setup.goalBF}% body fat)` : `${+setup.goalWeight} kg`
+  const newGoalWeight = bodyFatGoal ? bodyFatGoalWeight(anchorForm.weight, anchorForm.bf, setup.goalBF) : null
+  const saveAnchor = async event => {
+    event.preventDefault()
+    if (savingAnchor) return
+    setAnchorError('')
+    if (asOfDate < setup.startDate) {
+      setAnchorError('Re-anchor on or after your cut start date.')
+      return
+    }
+    if (newGoalWeight != null && (newGoalWeight < 35 || newGoalWeight > 350)) {
+      setAnchorError('This anchor puts the calculated goal outside 35–350 kg. Review the weight, body fat and goal in Settings.')
+      return
+    }
+    setSavingAnchor(true)
+    try {
+      const anchor = { date:asOfDate, weight:+anchorForm.weight, bf:+anchorForm.bf }
+      const saved = await save(current => ({
+        ...current, anchor,
+        anchorHistory: [...new Map([...(Array.isArray(current.anchorHistory) ? current.anchorHistory : []), current.anchor, anchor]
+          .filter(value => value?.date).map(value => [value.date, value])).values()],
+      }))
+      if (saved) { setEditAnchor(false); setAnchorSaved(true) }
+    } finally { setSavingAnchor(false) }
+  }
 
   return (
     <div style={{ padding:mobile?12:20, maxWidth:980, margin:'0 auto', display:'grid', gap:mobile?10:16 }}>
@@ -283,8 +312,13 @@ export default function CutIQTab({ setup, allLogs, adaptiveTDEE, asOfDate, cutDa
       <details style={card()}>
         <summary style={{fontFamily:F.head,fontWeight:700,fontSize:15,cursor:'pointer'}}>Body Composition</summary>
         <div style={{ display:'flex', justifyContent:'flex-end', alignItems:'center', margin:'14px 0' }}>
-          <button style={btn(false,true)} onClick={()=>{ setAnchorForm({ weight:curWeight?.toFixed(1)||'', bf:'' }); setEditAnchor(true) }}>Re-anchor</button>
+          <button style={btn(false,true)} onClick={()=>{ setAnchorForm({ weight:curWeight?.toFixed(1)||'', bf:'' }); setAnchorSaved(false); setAnchorError(''); setEditAnchor(true) }}>Re-anchor</button>
         </div>
+        {adaptiveTDEE.anchor?.bf != null && <div style={{ fontSize:12, color:C.textSub, lineHeight:1.5, marginBottom:12 }}>
+          Anchor: {fmtD(adaptiveTDEE.anchor.date)} · {adaptiveTDEE.anchor.weight} kg at {adaptiveTDEE.anchor.bf}% body fat.
+          {' '}Goal weight: {adaptiveTDEE.goalWeight.toFixed(1)} kg{bodyFatGoal ? ` for ${setup.goalBF}% body fat.` : '.'}
+        </div>}
+        {anchorSaved && <div role="status" style={{ fontSize:12, color:C.teal, marginBottom:12 }}>Anchor saved.{bodyFatGoal ? ' Goal weight, projection and adaptive calorie plan recalculated.' : ' Body composition reset.'}</div>}
         {bodyComp ? (
           <>
             <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:10, marginBottom:12 }}>
@@ -310,22 +344,26 @@ export default function CutIQTab({ setup, allLogs, adaptiveTDEE, asOfDate, cutDa
         )}
 
         {editAnchor && (
-          <div style={{ marginTop:14, background:'rgba(255,255,255,0.02)', borderRadius:12, padding:14, border:`1px solid ${C.border}` }}>
+          <form onSubmit={saveAnchor} style={{ marginTop:14, background:'rgba(255,255,255,0.02)', borderRadius:12, padding:14, border:`1px solid ${C.border}` }}>
             <div style={{ ...LBL, marginBottom:10 }}>Re-anchor body fat (use your Realme reading or honest visual)</div>
             <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:8, marginBottom:10 }}>
-              <div><label style={LBL}>Weight (kg)</label><input style={inp()} type="number" inputMode="decimal" step="0.1" value={anchorForm.weight} onChange={e=>setAnchorForm(p=>({...p,weight:e.target.value}))} /></div>
-              <div><label style={LBL}>Body fat %</label><input style={inp()} type="number" inputMode="decimal" step="0.1" value={anchorForm.bf} placeholder="e.g. 19" onChange={e=>setAnchorForm(p=>({...p,bf:e.target.value}))} /></div>
+              <div><label htmlFor="anchor-weight" style={LBL}>Weight (kg)</label><input id="anchor-weight" style={inp()} type="number" inputMode="decimal" step="0.1" min="35" max="350" required value={anchorForm.weight} onChange={e=>setAnchorForm(p=>({...p,weight:e.target.value}))} /></div>
+              <div><label htmlFor="anchor-bf" style={LBL}>Body fat %</label><input id="anchor-bf" style={inp()} type="number" inputMode="decimal" step="0.1" min="3" max="65" required value={anchorForm.bf} placeholder="e.g. 19" onChange={e=>setAnchorForm(p=>({...p,bf:e.target.value}))} /></div>
             </div>
+            <div style={{ fontSize:12, color:C.textSub, lineHeight:1.5, marginBottom:12 }}>
+              {bodyFatGoal ? newGoalWeight != null
+                ? `New goal: ${newGoalWeight.toFixed(1)} kg for ${setup.goalBF}% body fat. Saving recalculates kilograms remaining, the goal projection and adaptive food target.`
+                : `Enter your measurements to recalculate the weight needed for ${setup.goalBF}% body fat.`
+                : `Your fixed ${adaptiveTDEE.goalWeight.toFixed(1)} kg goal stays the same. To use a body-fat goal, clear Target Scale Weight in Settings.`}
+              {' '}Fat and lean loss restart from this anchor.
+              {adaptiveTDEE.isManual && ' Your manual calorie target stays fixed until you choose the adaptive target.'}
+            </div>
+            {anchorError && <div role="alert" style={{ color:C.red, fontSize:12, marginBottom:10 }}>{anchorError}</div>}
             <div style={{ display:'flex', gap:8 }}>
-              <button style={btn(true,true)} onClick={async ()=>{
-                if(!anchorForm.weight||!anchorForm.bf) return
-                if(!Number.isFinite(+anchorForm.bf) || +anchorForm.bf < 3 || +anchorForm.bf > 65){ alert('Body fat % must be between 3 and 65.'); return }
-                if(!Number.isFinite(+anchorForm.weight) || +anchorForm.weight < 35 || +anchorForm.weight > 350){ alert('Weight must be in kilograms (35–350).'); return }
-                if (await save(current => ({ ...current, anchor: { date: asOfDate, weight: +anchorForm.weight, bf: +anchorForm.bf } }))) setEditAnchor(false)
-              }}>Save Anchor</button>
-              <button style={btn(false,true)} onClick={()=>setEditAnchor(false)}>Cancel</button>
+              <button type="submit" style={btn(true,true)} disabled={savingAnchor}>{savingAnchor ? 'Saving…' : 'Save Anchor'}</button>
+              <button type="button" style={btn(false,true)} disabled={savingAnchor} onClick={()=>setEditAnchor(false)}>Cancel</button>
             </div>
-          </div>
+          </form>
         )}
       </details>
 

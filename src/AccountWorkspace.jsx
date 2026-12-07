@@ -241,8 +241,8 @@ export default function AccountWorkspace({ session }) {
     const changed = keys => keys.some(key => value[key] !== previous?.[key])
     const date = today(value.timeZone)
     if (setup && changed(['age', 'height', 'sex', 'activity'])) value.calibrationSince = date
-    if (setup && changed(['startDate', 'startWeight', 'goalWeight', 'age', 'height', 'sex', 'activity', 'manualCalTarget', 'cutLength'])) value.foodPlanSince = date
-    if (setup && changed(['startDate', 'startWeight', 'goalWeight'])) {
+    if (setup && changed(['startDate', 'startWeight', 'goalWeight', 'goalBF', 'goalSource', 'age', 'height', 'sex', 'activity', 'manualCalTarget', 'cutLength'])) value.foodPlanSince = date
+    if (setup && changed(['startDate', 'startWeight', 'goalWeight', 'goalBF', 'goalSource'])) {
       delete value.maintenanceSince
       value.goalChangedAt = date
     }
@@ -390,7 +390,7 @@ export default function AccountWorkspace({ session }) {
 
   return <div style={{ background: C.bg, minHeight: '100vh', fontFamily: F.body, color: C.text, paddingBottom: mobile ? 'calc(74px + env(safe-area-inset-bottom, 0px))' : undefined }}>
     {showSettings ? <ProfileSettings issues={adaptive.inputIssues} saveError={issue} userEmail={session.user.email}
-      onSave={saveSetup} existing={setup} buildId={buildId} onCancel={settings && adaptive.valid ? () => { setSettings(false); setActionError('') } : null}
+      onSave={saveSetup} existing={setup} anchor={cutIntel?.anchor || cutIntel?.anchorHistory?.length ? adaptive.anchor : null} buildId={buildId} onCancel={settings && adaptive.valid ? () => { setSettings(false); setActionError('') } : null}
       onLogout={DEMO ? null : logout} onExport={exportData} onReset={resetAllData} /> : <>
       <Header dayCount={adaptive.dayCount} daysLeft={adaptive.daysLeft} cutLength={displaySetup.cutLength} phase={adaptive.phase}
         latestWeight={adaptive.latestWeight} goalWeight={adaptive.goalWeight} streak={streaks.logging} buildId={buildId}

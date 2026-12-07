@@ -22,6 +22,7 @@ import {
   hasSteps,
   reviewFields,
   withinCalorieTarget,
+  bodyFatGoalWeight,
 } from "./modelInputs.js";
 import { daySpan, shiftDay, today } from "./calendar.js";
 
@@ -30,7 +31,7 @@ export { daySpan, shiftDay, today } from "./calendar.js";
 
 export const STEP_KCAL_PER_1000 = 40;
 export const ENERGY_DENSITY = 7700;
-export const MODEL_VERSION = 8;
+export const MODEL_VERSION = 9;
 const MINIMUM_LOSS_RATE = 0.1;
 const finite = (x) =>
   (typeof x === "number" || (typeof x === "string" && x.trim() !== "")) &&
@@ -338,7 +339,8 @@ function weeklyFoodPlan({ setup, logs, asOfDate, reviewDate, floor, formulaFor, 
   const remaining = daySpan(start, goalDate);
   const request = remaining > 0 ? Math.max(0, startWeight - setup.goalWeight) * ENERGY_DENSITY / remaining
     : startWeight * ENGINE_CONST.IDEAL_RATE * ENERGY_DENSITY / 7;
-  const startingBase = formulaFor(start);
+  const learnedCorrection = [...calibrationHistory].filter(([date]) => date <= start).at(-1)?.[1] ?? 0;
+  const startingBase = Math.round(formulaFor(start) + learnedCorrection);
   const initialDeficit = Math.min(request, deficitCapacity(startingBase, startWeight, floor));
   const manual = setup.manualCalTarget != null;
   const initial = Math.max(floor, Math.round(manual ? setup.manualCalTarget : startingBase - initialDeficit));
@@ -396,7 +398,7 @@ function weeklyFoodPlan({ setup, logs, asOfDate, reviewDate, floor, formulaFor, 
         ? captured.log.steps - s.stepCredit * 1000 / STEP_KCAL_PER_1000 : setup.stepGoal);
       const shift = stepCalories(setup.stepGoal - oldSteps);
       const savedTarget = Math.max(floor, Math.round(Number(s.target) + shift));
-      const saved = [7, MODEL_VERSION].includes(Number(s.modelVersion)) && s.foodReview?.date === decision.date &&
+      const saved = [7, 8, MODEL_VERSION].includes(Number(s.modelVersion)) && s.foodReview?.date === decision.date &&
         finite(s.foodReview.previousTarget) && finite(s.foodReview.suggestedTarget) ? s.foodReview : null;
       decision = saved ? { ...saved, previousTarget:Number(saved.previousTarget) + shift, target:savedTarget,
         suggestedTarget:Number(saved.suggestedTarget) + shift } : { ...decision, target:savedTarget, previousTarget:savedTarget,
@@ -559,15 +561,44 @@ export function getAdaptiveTDEE(
   return adaptiveAt(normalizeProfile(rawSetup), rawLogs, asOfDate, cutIntel, workoutHistory);
 }
 
+function anchorAt(setup, cutIntel, asOfDate) {
+  const anchors = [...(Array.isArray(cutIntel?.anchorHistory) ? cutIntel.anchorHistory : []), cutIntel?.anchor];
+  const latest = anchors.filter(anchor => anchor && validDate(anchor.date) &&
+    numeric(anchor.weight) >= 35 && numeric(anchor.weight) <= 350 &&
+    numeric(anchor.bf) >= 3 && numeric(anchor.bf) <= 65 &&
+    anchor.date >= setup.startDate && anchor.date <= asOfDate)
+    .sort((a, b) => a.date.localeCompare(b.date)).at(-1);
+  return latest ? { ...latest, weight:numeric(latest.weight), bf:numeric(latest.bf) }
+    : { date:setup.startDate, weight:setup.startWeight, bf:setup.startBF };
+}
+
+function profileAt(profile, cutIntel, asOfDate) {
+  const setup = { ...profile };
+  for (const key of ['goalChangedAt', 'calibrationSince', 'foodPlanSince']) {
+    if (setup[key] > asOfDate) setup[key] = null;
+  }
+  if (setup.goalSource === 'starting_body_fat') {
+    const anchor = anchorAt(setup, cutIntel, asOfDate);
+    const goal = bodyFatGoalWeight(anchor.weight, anchor.bf, setup.goalBF);
+    if (goal != null && goal >= 35 && goal <= 350) {
+      setup.goalWeight = goal;
+      // Re-plan once from the dated, explicit anchor. Ordinary weigh-ins and
+      // inferred lean loss must not move the goal or restart calorie learning.
+      for (const key of ['goalChangedAt', 'foodPlanSince']) {
+        setup[key] = [setup[key], anchor.date].filter(validDate).sort().at(-1);
+      }
+    }
+  }
+  return setup;
+}
+
 function adaptiveAt(profile, rawLogs, asOfDate, cutIntel, workoutHistory, replay) {
   const checked = { value: profile.value, errors: [...profile.errors] };
   if (!validDate(asOfDate))
     checked.errors.push("The requested date is invalid.");
   if (checked.errors.length)
     return invalidEnergy(checked.value, checked.errors);
-  const setup = { ...checked.value };
-  if (setup.goalChangedAt > asOfDate) setup.goalChangedAt = null;
-  if (setup.calibrationSince > asOfDate) setup.calibrationSince = null;
+  const setup = profileAt(checked.value, cutIntel, asOfDate);
   const from = asOfDate < setup.startDate ? asOfDate : setup.startDate;
   const normalized = replay ? { value: dateRange(replay.normalized.value, from, asOfDate), errors: replay.normalized.errors }
     : normalizeLogs(rawLogs, { startDate: from, endDate: asOfDate });
@@ -703,19 +734,7 @@ function adaptiveAt(profile, rawLogs, asOfDate, cutIntel, workoutHistory, replay
     dayCount: asOfDate < startDate ? 0 : elapsed + 1,
     daysLeft: Math.max(0, daySpan(asOfDate, goalDate)),
   };
-  const anchor =
-    cutIntel?.anchor &&
-    validDate(cutIntel.anchor.date) &&
-    numeric(cutIntel.anchor.weight) >= 35 && numeric(cutIntel.anchor.weight) <= 350 &&
-    numeric(cutIntel.anchor.bf) >= 3 && numeric(cutIntel.anchor.bf) <= 65 &&
-    cutIntel.anchor.date >= startDate &&
-    cutIntel.anchor.date <= asOfDate
-      ? {
-          ...cutIntel.anchor,
-          weight: numeric(cutIntel.anchor.weight),
-          bf: numeric(cutIntel.anchor.bf),
-        }
-      : { date: startDate, weight: setup.startWeight, bf: setup.startBF };
+  const anchor = anchorAt(setup, cutIntel, asOfDate);
   const risk = strengthAt(reports, workouts, scoped, asOfDate);
   const signal = [...reports].sort((a,b)=>a.recordedAt.localeCompare(b.recordedAt)).at(-1)?.signal??null;
   energy.bodyComp = inferBodyComp({
@@ -808,11 +827,12 @@ export function createTargetResolver({ setup, logs = [], cutIntel, workoutHistor
   const cache = new Map(), weekly = new Map();
   const usualGoal = getDynamicStepGoal(setup, [], cutIntel?.stepGoal).goal;
   const checked = normalizeProfile(setup);
-  const { value:profile, errors } = checked;
+  const { errors } = checked;
   let replay;
   function reconstructed(date, log) {
     if (date === asOfDate && currentPlan) return currentPlan.eatTarget;
     if (errors.length) return null;
+    const profile = profileAt(checked.value, cutIntel, date);
     replay ??= { normalized: normalizeLogs(logs, { endDate:asOfDate }), calibration: new Map(), food: new Map() };
     const week = weekStart(profile.startDate, date);
     const rows = dateRange(replay.normalized.value, profile.startDate, date);
